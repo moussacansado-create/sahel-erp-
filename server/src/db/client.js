@@ -27,6 +27,28 @@ export async function getDb() {
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
     })
+
+    // EL POOL AVISA, EL PROCESO NO SE TIRA
+    //
+    // node-postgres emite un evento 'error' cuando una conexión se cae: que la
+    // base se reinicie, que haya mantenimiento, que se caiga la red un
+    // momento. Sin un manejador, ese evento se convierte en una excepción sin
+    // capturar, y Node tira el proceso entero.
+    //
+    // Traducido al bahasa del día a día: el día que Render reiniciase
+    // PostgreSQL por mantenimiento —o que la base se cayese un segundo— el ERP
+    // se caía entero. No porque el código estuviera mal, sino porque nadie
+    // escuchaba el aviso.
+    //
+    // El pool YA se encarga: aparta esa conexión y abre otra cuando hace
+    // falta. Lo único que hay que hacer es no morir por un aviso.
+    //
+    // Y se dice en voz alta, porque un aviso que solo existe en el log es un
+    // aviso que nadie lee: en la salud la base aparecerá como «no contesta»
+    // y el vigilante avisará por su cuenta.
+    db.on('error', (err) => {
+      console.error(`AVISO: se ha perdido una conexión con la base de datos: ${err.message}`)
+    })
   } else {
     const { PGlite } = await import('@electric-sql/pglite')
     db = await PGlite.create({ dataDir: process.env.PGLITE_DIR || './.pgdata' })
