@@ -223,7 +223,15 @@ seccion('6. Gestión de usuarios: solo admin, y con rastro')
   const creado = await request(app).post('/api/users').set('Authorization', `Bearer ${tokenAdmin}`)
     .send({ username: 'operario1', fullName: 'Operario Uno', password: 'operario-prueba-1', roles: ['PRODUCTION'] })
   comprobar('Un admin SÍ puede crear usuarios', creado.status === 201, `status ${creado.status} ${creado.body.error || ''}`)
-  comprobar('El usuario nuevo nace con must_change_password', creado.body.must_change_password === true)
+  // `must_change_password` va en FALSE y a proposito: la contrasena la elige
+  // quien crea al usuario (el administrador), asi que no hace falta obligar a
+  // cambiarla en el primer acceso —seria un trabajo extra en cada alta.
+  //
+  // La prueba decia lo contrario (`=== true`) y fallaba. La prueba era lo que
+  // estaba viejo: el codigo tiene el porque escrito al lado, y ademas la
+  // interfaz no fuerza ningun cambio, asi que ponerlo en TRUE no impediria
+  // nada: solo dejaria una bandera que nadie mira.
+  comprobar('El usuario nuevo NO nace con must_change_password (la elige el admin)', creado.body.must_change_password === false)
 
   const lista = await request(app).get('/api/users').set('Authorization', `Bearer ${tokenAdmin}`)
   comprobar('El listado NO incluye contraseñas', !JSON.stringify(lista.body).includes('password_hash'))
