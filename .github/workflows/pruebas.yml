@@ -1,0 +1,58 @@
+name: PRUEBAS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# POR QUÉ CI EN UN ERP QUE SE USA TODOS LOS DÍAS
+#
+# Cadacommit es un despliegue. Si el código llega con un error, el error llega
+# al ERP, y el ERP de una fábrica es el sitio donde se cobra, se reparte y se
+# lleva la cuenta. Un fallo en el despliegue es un día de trabajo parado.
+#
+# Aquí se comprueba lo que se puede comprobar sin una base de datos real: las
+# reglas del núcleo, la autenticación y el arranque de una base desde cero.
+# El resto de pruebas (las que necesitan navegador) se lanzan a mano o contra
+# un PostgreSQL de verdad, con el script de end to end.
+#
+# ─────────────────────────────────────────────────────────────────────────────
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Clonar el repositorio
+        uses: actions/checkout@v4
+
+      - name: Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci --omit=dev --no-audit --no-fund
+
+      - name: El núcleo
+        run: node server/tests/nucleo.test.js
+
+      - name: La autenticación y los permisos
+        run: node server/tests/auth.test.js
+
+      - name: El arranque de una base desde cero
+        run: node server/tests/instalador-base-nueva.test.js
+
+      - name: El catálogo y el inventario
+        run: node server/tests/categoria-items.test.js
+
+      - name: La caja y los traspasos
+        run: node server/tests/caja-traspasos.test.js
+
+      - name: Los albaranes
+        run: node server/tests/albaran.test.js

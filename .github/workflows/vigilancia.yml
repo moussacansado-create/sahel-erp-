@@ -1,0 +1,110 @@
+name: VIGILANCIA
+
+on:
+  schedule:
+    # Cada 10 minutos. GitHub no garantiza el minuto exacto —a veces se
+    # retrasan unos minutos— pero para saber que el ERP está caído da igual:
+    # lo que importa es que en menos de un cuarto de hora alguien lo sabe.
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# QUÉ HACE
+#
+# Comprueba que https://sahel-erp.onrender.com responde y que su base de
+# datos contesta. Si algo falla:
+#
+#   · deja un aviso en GitHub (un «issue» que se abre solo y se cierra solo),
+#   · y avisa por webhook si hay uno configurado.
+#
+# POR QUÉ ESTO Y NO SOLO EL REINICIO DE RENDER
+#
+# Render reinicia el servicio cuando la salud falla. Eso recupera la
+# aplicación. Pero nadie se entera. Un reinicio que funciona a las cuatro de la
+# mañana y que nadie ve es un incidente que se repite a la semana siguiente.
+#
+# Esto es la otra mitad: AVISAR.
+#
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# LO QUE NO HACE
+#
+# No toca la base de datos. Solo mira. No puede, de hecho: la base no acepta
+# conexiones de fuera de Render, y así se queda.
+#
+# ─────────────────────────────────────────────────────────────────────────────
+
+jobs:
+  vigilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Comprobar la salud
+        id: salud
+        run: |
+          set -euo pipefail
+          URL="${HEALTH_URL}"
+          echo "Comprobando ${URL}"
+          CODIGO=$(curl -sS -m 20 -o /tmp/salud.json -w '%{http_code}' "${URL}" || true)
+          [ -z "${CODIGO}" ] && CODIGO="000"
+          echo "HTTP ${CODIGO}"
+          head -c 300 /tmp/salud.json || true
+          echo
+          if [ "${CODIGO}" != "200" ]; then
+            echo "::error::El ERP no responde (HTTP ${CODIGO})"
+            echo "FALLO=${CODIGO}" >> "$GITHUB_OUTPUT"
+            echo "CUERPO=$(head -c 300 /tmp/salud.json | tr -d '\n')" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+        env:
+          HEALTH_URL: https://sahel-erp.onrender.com/api/health
+
+      - name: Avisar por webhook
+        if: failure() && env.ALERTA_WEBHOOK != ''
+        run: |
+          curl -sS -m 20 -X POST -H 'Content-Type: application/json' \
+            --data "$(python3 -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' 'Sahel ERP · NO RESPONDE. Revisa https://sahel-erp.onrender.com')" \
+            "${ALERTA_WEBHOOK}" || true
+        env:
+          ALERTA_WEBHOOK: ${{ secrets.ALERTA_WEBHOOK }}
+
+      - name: Dejar un aviso en GitHub
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const titulo = 'Sahel ERP no responde';
+            const cuerpo = [
+              'El vigilante ha visto que la salud de Sahel ERP no contesta.',
+              '',
+              `- HTTP \`${context.payload.salud?.outputs?.FALLO || '???'}\``,
+              `- Respuesta: \`${context.payload.salud?.outputs?.CUERPO || '(sin cuerpo)'}\``,
+              `- Cuándo: ${new Date().toISOString()}`,
+              '',
+              'Si vuelve a pasar en verde, este aviso se cierra solo.',
+            ].join('\n');
+            const etiqueta = 'incidente';
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: etiqueta,
+            });
+            const abierto = issues.find((i) => i.title === titulo);
+            if (abierto) {
+              await github.rest.issues.createComment({
+                issue_number: abierto.number,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                body: cuerpo,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: titulo,
+                body: cuerpo,
+                labels: [etiqueta],
+              });
+            }

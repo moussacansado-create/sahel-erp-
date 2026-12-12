@@ -1,0 +1,53 @@
+# Imagen de las tareas programadas de Sahel ERP.
+#
+# Hace dos cosas:
+#
+#   · Copiar la base de datos (pg_dump) y mandarla fuera de Render.
+#   · Probar que una copia se puede restaurar de verdad.
+#
+# ───────────────────────────────────────────────────────────────────────────
+#
+# POR QUÉ ALPINE Y NO LA IMAGEN DE POSTGRESQL
+#
+# La imagen oficial de PostgreSQL arranca un SERVIDOR. Aquí no hace falta
+# ningún servidor: solo el cliente (pg_dump, pg_restore, psql). La imagen
+# oficial además trae un ENTRYPOINT que prepara un servidor y que se
+# interpondría con el comando de la tarea.
+#
+# El cliente se instala sueltamente sobre Alpine, que es la imagen más
+# pequeña que tiene el paquete. Un contenedor que dura un minuto no necesita
+# 300 MB.
+#
+# ───────────────────────────────────────────────────────────────────────────
+#
+# LA VERSIÓN DEL CLIENTE
+#
+# postgresql16-client es el que corresponde a un PostgreSQL 16, que es el que
+# declara la base. Si el paquete dejara de estar en Alpine, el segundo
+# apk add trae el cliente por defecto, que también sirve.
+#
+# Un pg_dump más nuevo que el servidor funciona sin problema; al revés no.
+# Por eso el cliente nunca debe ser MÁS ANTIGUO que el servidor.
+
+FROM alpine:3.20
+
+RUN apk add --no-cache bash tzdata curl python3 \
+ && (apk add --no-cache postgresql16-client || apk add --no-cache postgresql-client) \
+ && rm -rf /var/cache/apk/*
+
+COPY infra/respaldo-postgres.sh /usr/local/bin/respaldo-postgres.sh
+COPY infra/drill-restauracion.sh /usr/local/bin/drill-restauracion.sh
+COPY infra/vigilancia.sh /usr/local/bin/vigilancia.sh
+COPY infra/almacen.py /usr/local/bin/almacen.py
+
+RUN chmod +x /usr/local/bin/respaldo-postgres.sh \
+           /usr/local/bin/drill-restauracion.sh \
+           /usr/local/bin/vigilancia.sh \
+           /usr/local/bin/almacen.py
+
+# La imagen oficial de postgres trae su propio ENTRYPOINT; aquí no hay ningún
+# servidor que arrancar, y ese ENTRYPOINT se interpondría con el comando de
+# la tarea.
+ENTRYPOINT []
+
+CMD ["/bin/bash", "/usr/local/bin/respaldo-postgres.sh"]

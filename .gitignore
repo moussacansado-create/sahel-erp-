@@ -71,3 +71,7 @@ tmp/
 *.orig
 *.rej
   · paquete de publicación
+
+# Python: cachés de byte-compilación
+__pycache__/
+*.pyc

@@ -1,69 +1,210 @@
-# Despliegue de CleanSahel ERP en Render
+# ═══════════════════════════════════════════════════════════════════════════
+# SAHEL ERP · INFRAESTRUCTURA DE PRODUCCIÓN
+# ═══════════════════════════════════════════════════════════════════════════
 #
-# MODO DE VUELTA ATRÁS
+# QUÉ ES ESTE FICHERO
 #
-# Este despliegue NO toca la base de trabajo. La base actual sigue en PGlite,
-# en `server/.pgdata`, y sigue atendida por el proceso de siempre. La migración
-# escribe en una base NUEVA, en el servidor. Si algo sale mal, se borra la base
-# nueva y aquí sigue todo igual. No hay forma de perder los datos actuales en
-# este procedimiento, y esa es la idea: poder repetirlo las veces que haga
-# falta hasta que salga bien.
+# La descripción completa, en código, de lo que debe existir en Render para que
+# el ERP funcione todos los días sin que nadie tenga que estar pendiente.
 #
-# ── QUÉ HACE FALTA DE TI ────────────────────────────────────────────────────
+# ───────────────────────────────────────────────────────────────────────────
 #
-#  1. Una cuenta en https://render.com con tu correo. La gratis sirve.
-#  2. Cuando te avise, crear un «Web Service» desde este repositorio, y una
-#     «PostgreSQL» desde el panel de Render (plan free, 1 GB).
-#  3. Decirme el nombre que le has puesto al Web Service.
+# POR QUÉ ESTO CAMBIA Y CÓMO SE CAMBIÓ
 #
-# NO me pases contraseñas ni tarjetas por el chat. Render te las pide a ti.
+# El despliegue anterior declaraba esto:
 #
-# ── VARIABLES QUE NECESITA EL SERVICIO ─────────────────────────────────────
+#     services:
+#       - type: web
+#         name: sahel-erp
+#         plan: starter
+#     databases:
+#       - name: sahel-db
+#         plan: free
 #
-#  NODE_ENV=production
-#  JWT_SECRET=<el que está en .secreto/sahel.env>
-#  DATABASE_URL=<lo da Render al crear la PostgreSQL>
-#  DATABASE_SSL=true
-#  ADMIN_PASSWORD=<la del administrador>
+# Y de ahí le vinieron DOS problemas distintos:
 #
-# ── ORDEN DE ARRANQUE ───────────────────────────────────────────────────────
+#   1. plan: free en la base. La PostgreSQL gratis de Render CADUCA a los
+#      30 días de crearse. Al caducar queda inaccesible, da 14 días de
+#      margen para pasarla a un plan de pago, y si no se hace, Render la
+#      BORRA CON TODOS LOS DATOS DENTRO. Una fábrica no puede tener su ERP en
+#      un plan que caduca solo. Ahora es un plan de pago, y el de pago no
+#      caduca: además trae copias automáticas y recuperación a un punto en el
+#      tiempo.
 #
-#  buildCommand:  npm install --omit=dev
-#  startCommand:  npm start   (= node server/src/index.js)
-#  healthCheckPath: /api/health
+#   2. plan: starter en el servicio. Ese identificador ya no existe en el
+#      esquema de Render: los planes se llaman 0.5c-512mb, 1c-2g, 2c-4g…
+#      Aplicar este fichero tal cual habría fallado. No es un detalle de
+#      forma: un fichero de infraestructura que no se puede aplicar no es un
+#      fichero de infraestructura.
 #
-# El `npm install` va en la RAÍZ, no en `server/`: no existe un
-# `server/package.json`. Las dependencias (express, pg, argon2…) están todas en
-# el `package.json` de la raíz. Ponerlo en `server/` —que es lo primero que
-# se le ocurre a uno— falla en el despliegue con un «no such file or directory»
-# que no explica que el problema es dónde se puso el comando.
-
+# ───────────────────────────────────────────────────────────────────────────
+#
+# LO QUE HAY AQUÍ
+#
+#   · El servicio web, en plan de pago, con reinicio por salud.
+#   · La base de datos, en plan de pago, con disco y sin acceso desde internet.
+#   · Una tarea programada que hace una copia diaria y la manda FUERA de Render.
+#
+# Y lo que NO hay, y por qué:
+#
+#   · No hay disco para la aplicación. La aplicación NO escribe ficheros: ni
+#     etiquetas, ni exportaciones, ni PDFs. Todo se genera en memoria y se
+#     devuelve por HTTP. Un disco aquí sería dinero gastado en guardar nada.
+#   · No hay segundo plan de base. Una base de pruebas cuesta lo mismo que
+#     una de producción y no hace falta: el simulacro de restauración usa una
+#     base temporal DENTRO de la misma instancia, que no se paga aparte.
+#
+# ───────────────────────────────────────────────────────────────────────────
+#
+# LO QUE HAY QUE PONER A MANO EN EL PANEL
+#
+# Estas NO se pueden escribir aquí, y NO se inventan:
+#
+#   ADMIN_PASSWORD   La contraseña del primer administrador.
+#   COPIA_S3_*        Dónde se guarda la copia diaria fuera de Render.
+#
+# El JWT_SECRET se genera solo (generateValue: true): es una clave de 256 bits
+# que Render crea y guarda. Ponerla a mano es ponerla mal.
+#
+# La aplicación NO arranca si le falta JWT_SECRET, y NO crea ninguna cuenta
+# si no encuentra ADMIN_PASSWORD. Es a propósito: es preferible quedarse
+# cerrado que dejar una credencial conocida.
 
 services:
+  # ── LA APLICACIÓN ────────────────────────────────────────────────────────
   - type: web
     name: sahel-erp
     runtime: node
-    plan: starter
-    region: frankfurt
+    region: oregon          # la misma región que la base: conexión interna
+    plan: 0.5c-512mb       # 0.5 vCPU / 512 MB — de pago, sin caducidad
+    branch: main
+    autoDeployTrigger: commit
+
     buildCommand: npm install --omit=dev
+    # Las migraciones ANTES de que arranque la versión nueva.
+    #
+    # index.js también migra al arrancar, pero eso deja una ventana en la que
+    # la versión vieja está sirviendo tráfico contra un esquema nuevo. Con
+    # preDeployCommand el esquema se actualiza antes y, si la migración falla,
+    # el despliegue se detiene y la versión anterior sigue en pie.
+    preDeployCommand: node server/src/db/cli-instalar.js
     startCommand: npm start
+
+    # La salud MIRA LA BASE. Si la base no contesta, contesta 503, Render
+    # reinicia el servicio y el vigilante avisa. Con la salud de antes —que
+    # contestaba ok sin mirar nada— una base caída pasaba por servicio sano y
+    # nadie se enteraba.
     healthCheckPath: /api/health
+
+    # 120 segundos para cerrar bien. Por defecto Render da 30 y manda SIGKILL.
+    # Con la base abierta y una conexión a medio cerrar, un despliegue puede
+    # dejar conexiones colgadas. 120 segundos da margen de sobra: el arranque
+    # para, cierra el pool y sale limpio.
+    maxShutdownDelaySeconds: 120
+
     envVars:
       - key: NODE_ENV
         value: production
+      # Generada por Render. 256 bits, guardada por Render, nunca en el
+      # repositorio. Es lo que impide que alguien firme un token de
+      # administrador: en la aplicación anterior esta clave tenía un valor de
+      # reserva en el repositorio, que era público.
       - key: JWT_SECRET
-        sync: false          # se escribe a mano en el panel
-      - key: ADMIN_PASSWORD
-        sync: false          # se escribe a mano en el panel
+        generateValue: true
+      # La base se declara aquí, en el mismo fichero, y Render la conecta
+      # sola. No hay ninguna URL escrita a mano: si cambia, cambia sola.
       - key: DATABASE_URL
         fromDatabase:
           name: sahel-db
           property: connectionString
+      # La conexión interna de Render va cifrada. rejectUnauthorized: false
+      # es lo que permite el certificado que emite Render.
       - key: DATABASE_SSL
         value: "true"
+      # Solo esta misma dirección. No es un adorno: permite abrir la
+      # aplicación desde el móvil por la IP sin abrirla a todo el mundo.
+      - key: CORS_ORIGINS
+        value: https://sahel-erp.onrender.com
+      # La contraseña del primer administrador. Sin ella, la aplicación no
+      # crea ninguna cuenta: se queda cerrado.
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_NAME
+        sync: false
+
+  # ── LA COPIA DIARIA ──────────────────────────────────────────────────────
+  #
+  # Por qué una tarea programada y no un disco:
+  #
+  # Las tareas programadas de Render NO pueden montar un disco persistente.
+  # Así que la copia no se queda en un sitio: se hace y se MANDA FUERA, a un
+  # almacén que no es Render. Si mañana el proyecto se cierra o la cuenta
+  # deja de pagar, la copia sigue ahí.
+  #
+  # La copia dentro de Render no la hace esta tarea: la hace el propio
+  # Render, que en los planes de pago guarda una exportación lógica diaria y
+  # permite recuperar a un punto en el tiempo. Son dos capas, y por eso cada
+  # una guarda de la otra.
+  - type: cron
+    name: sahel-erp-respaldo
+    runtime: docker
+    dockerfilePath: ./infra/Dockerfile.respaldo
+    dockerContext: .
+    plan: 0.5c-512mb
+    region: oregon
+    # A las 03:17, no a las 03:00. A la hora en punto caen todos los
+    # respaldos del mundo entero y la red se atasca. Diecisiete minutos
+    # después la red está tranquila y el respaldo dura lo mismo.
+    schedule: '17 3 * * *'
+    dockerCommand: /usr/local/bin/respaldo-postgres.sh
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sahel-db
+          property: connectionString
+      # Dónde se manda la copia. Vacío = no se manda a ninguna parte, y el
+      # script lo dice a gritos en el log en vez de fingir que sí.
+      #
+      #   COPIA_S3_ENDPOINT   p.ej. https://<cuenta>.r2.cloudflarestorage.com
+      #   COPIA_S3_BUCKET     nombre del cubo
+      #   COPIA_S3_REGION     p.ej. auto
+      #   COPIA_S3_CLAVE       id de acceso
+      #   COPIA_S3_SECRETO     clave secreta
+      - key: COPIA_S3_ENDPOINT
+        sync: false
+      - key: COPIA_S3_BUCKET
+        sync: false
+      - key: COPIA_S3_REGION
+        sync: false
+      - key: COPIA_S3_CLAVE
+        sync: false
+      - key: COPIA_S3_SECRETO
+        sync: false
+      # Cuántas versiones se guardan. La copia más antigua que se pase de
+      # esta edad se borra: el almacén no se llena de copias viejas.
+      - key: RETENCION_DIAS
+        value: "30"
+      # Dónde avisar si el respaldo falla. Un webhook (Telegram, Discord,
+      # Slack) o el correo de Render.
+      - key: ALERTA_WEBHOOK
+        sync: false
 
 databases:
+  # ── LA BASE DE DATOS ────────────────────────────────────────────────────
   - name: sahel-db
-    plan: free
-    postgresVersion: "15"
-    ipAllowList: []          # solo accesible desde dentro de Render
+    plan: 0.1c-256mb       # 0.1 vCPU / 256 MB — de pago, sin caducidad
+    postgresVersion: "16"
+    # 5 GB. De pago. Se puede crecer sin parar el servicio, pero no encoger.
+    diskSizeGB: 5
+    # El disco crece solo si la base lo necesita, y se paga solo lo que usa.
+    storageAutoscalingEnabled: true
+    # SOLO desde dentro de Render.
+    #
+    # La lista vacía significa que nadie de fuera se conecta. La aplicación
+    # habla con la base por la red interna de Render, así que no necesita
+    # nada más. Para entrar desde un ordenador con pgAdmin hay que abrir la
+    # lista a la IP de ese ordenador, y volver a cerrarla después. Está
+    # explicado en docs/RECUPERACION-Y-OPERACION.md.
+    ipAllowList: []
