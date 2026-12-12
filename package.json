@@ -7,9 +7,12 @@
     "dev": "node server/src/index.js",
     "start": "node server/src/index.js",
     "migrate": "node server/src/db/cli-migrate.js",
+    "instalar": "node server/src/db/cli-instalar.js",
+    "crear-admin": "node server/herramientas/crear-admin.mjs",
     "test": "node server/tests/nucleo.test.js",
     "test:auth": "node server/tests/auth.test.js",
     "test:all": "node server/tests/nucleo.test.js && node server/tests/auth.test.js",
+    "test:instalador": "node server/tests/instalador-base-nueva.test.js",
     "demo": "node server/arrancar.mjs",
     "demo:datos": "node server/seed-demo.mjs"
   },
