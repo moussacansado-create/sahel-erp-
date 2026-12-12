@@ -195,22 +195,63 @@ export async function instalarBase({ silencioso = false } = {}) {
  *
  * Es idempotente y no toca datos: solo mueve el contador hasta «mayor id
  * existente + 1». Una tabla vacía se deja en 1. Es la misma operación que
- * hace el restaurador al reponer un volcado, y aquítoo, porque el síntoma es
+ * hace el restaurador al reponer un volcado, y aquí también, porque el síntoma es
  * idéntico y la causa también.
  */
 export async function realinearSecuencias() {
   const { query } = await import('./client.js')
+  //
+  // POR QUÉ NO SE USA `information_schema` PARA ESTO
+  //
+  // `pg_get_serial_sequence('schema_migrations', 'id')` **lanza un error**
+  // cuando la relación no tiene esa columna: no devuelve NULL, peta. Y
+  // `schema_migrations` no tiene columna `id`.
+  //
+  // Con `information_schema` el instalador se caía con «column "id" of
+  // relation "schema_migrations" does not exist», y de ahí salía con código
+  // 1. Que es justo lo que para un despliegue: el `preDeployCommand` falla y
+  // la versión nueva no llega a levantarse. Y no siempre: depende de cómo lo
+  // planee PostgreSQL, así que podía pasar en unas bases y en otras no.
+  //
+  // La solución es que la función SÓLO se llame con una relación que TIENE
+  // esa columna. Por eso se pregunta al catálogo (`pg_attribute`), y el nombre
+  // de la columna se lo da esa misma consulta: la función nunca puede recibir
+  // un nombre de columna que no existe.
+  //
   const filas = await query(
-    `SELECT c.table_name AS tabla, pg_get_serial_sequence(c.table_schema || '.' || c.table_name, 'id') AS sec
-       FROM information_schema.columns c
-      WHERE c.column_name = 'id'
-        AND c.table_schema = 'public'
-        AND pg_get_serial_sequence(c.table_schema || '.' || c.table_name, 'id') IS NOT NULL`)
+    `SELECT c.relname AS tabla,
+            (SELECT pg_get_serial_sequence(n.nspname || '.' || c.relname, a.attname)
+               FROM pg_catalog.pg_attribute a
+              WHERE a.attrelid = c.oid
+                AND a.attname = 'id'
+                AND a.attnum > 0
+                AND NOT a.attisdropped
+              LIMIT 1) AS sec
+       FROM pg_catalog.pg_class c
+       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public'
+        AND c.relkind = 'r'
+        AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
+                     WHERE a.attrelid = c.oid AND a.attname = 'id'
+                       AND a.attnum > 0 AND NOT a.attisdropped)`)
+  // Se recorre fila a fila en lugar de un único `setval` con subconsulta
+  // por dos motivos: una tabla SIN secuencia propia (`id` no es serial) llega
+  // con `sec` a NULL, y `setval(NULL, ...)` no es un error pero sí un aviso
+  // silencioso; y una tabla VACÍA debe quedar con su contador en 1 para que el
+  // primer id sea el 1, no el 2 (`setval(x, 1)` deja el próximo valor en 2,
+  // `setval(x, 1, false)` lo deja en 1).
+  let alineadas = 0
   for (const f of filas) {
+    if (!f.sec) continue
     const tabla = String(f.tabla).replace(/"/g, '')
-    await query(
-      `SELECT setval($1, GREATEST(COALESCE((SELECT MAX(id) FROM "${tabla}"), 0), 1))`,
-      [f.sec])
+    const max = await query(`SELECT COALESCE(MAX(id), 0) AS m FROM "${tabla}"`)
+    const maxId = Number(max?.[0]?.m ?? 0)
+    if (maxId > 0) {
+      await query(`SELECT setval($1, $2)`, [f.sec, maxId])
+    } else {
+      await query(`SELECT setval($1, 1, false)`, [f.sec])
+    }
+    alineadas += 1
   }
-  return filas.length
+  return alineadas
 }
