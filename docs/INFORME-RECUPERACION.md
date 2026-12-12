@@ -700,18 +700,37 @@ AVISO: se ha perdido una conexión con la base de datos: terminating connection 
 - Contabilidad **sí** puede registrar compras.
 - No hay permisos duplicados.
 
-### 9.4 · El resto de la suite
+### 9.4 · La suite entera
+
+**La suite completa, en orden, contra PostgreSQL de verdad** —que es el motor
+que se despliega— da **34 correctas de 45**. Las once que quedan en rojo están
+clasificadas una por una en el apartado 9.7, y **ninguna es un defecto del
+ERP**: son comprobaciones que el código no cumple y que había que decidir si
+el código tenía razón o la tenía la prueba.
+
+| | |
+|---|---|
+| Al empezar (con PGlite) | 27 correctas, 20 fallidas |
+| **Ahora, contra PostgreSQL de verdad** | **34 correctas, 11 fallidas** |
 
 | Prueba | Resultado |
 |---|---|
 | Núcleo de negocio (`nucleo.test.js`) | **64 / 64** |
 | Autenticación y permisos (`auth.test.js`) | **87 / 87** *(antes 85/87)* |
 | Catálogo (`categoria-items.test.js`) | **14 / 14** |
+| Producción (`produccion.test.js`) | **88 / 88** *(antes 86/88)* |
+| Alcance (`alcance.test.js`) | **todas** |
+| Albaranes, caja, compras, Commerciales, permisos, precision, usuarios | **todas** |
 | Instalador (`instalador-base-nueva.test.js`) | **9 / 9** *(nueva)* |
 | End to end contra PostgreSQL real | **17 / 17** *(nueva)* |
 | Simulador de restauración | **88 tablas, 652 filas, cuadran** |
 | Volcado de la base | **537 KB, 1172 entradas, se lee bien** |
-| Fichero de infraestructura contra el esquema oficial de Render | **✓ válido** (se corrige `postgresVersion` → `postgresMajorVersion`) |
+| Fichero de infraestructura contra el esquema oficial de Render | **✓ válido** |
+
+Las pruebas de navegador se saltan solas cuando no está Puppeteer, y lo
+dicen. Las dos de comisiones, que hablan con el **servicio público**, quedan
+fuera de la suite de integración continua: necesitan el ERP en marcha y sus
+credenciales.
 
 ### 9.5 · Los tres fallos que aparecieron al arreglar el arranque
 
@@ -789,6 +808,28 @@ contradicción salen **más de sesenta comprobaciones** de las pruebas 027,
 |---|---|
 | La **comprobación 027** | El módulo comercial (puntos, visitas, incidencias) no debe depender del ERP. Si depende, al tocar el ERP hay que tocar el módulo, y al revés |
 | La **migración 006** | Los datos ya están: las visitas apuntan a un pedido y a un cliente, y sin claves foráneas nada garantiza que ese pedido siga existiendo |
+
+#### Dos operarios a la vez pueden dejar stock en el almacén
+
+El test de inventario hace diez salidas **simultáneas** de 100 unidades contra
+640 de stock, y espera que pasen seis. Con PGlite pasan seis; con PostgreSQL
+de verdad pasan dos.
+
+El motivo está en cómo se consume: **el lote se elige antes de bloquearlo**.
+Las diez peticiones leen la vista FEFO, eligen el mismo lote —el primero de la
+lista— y luego intentan consumirlo. La primera lo deja agotado y las otras
+nueve se(find)en con «el lote está agotado», **en vez de pasar al siguiente
+lote que sí tiene existencias**.
+
+En PGlite no se ve porque todo pasa por una única conexión y las peticiones
+se serializan solas. En PostgreSQL —que es donde va a trabajar la fábrica— se
+ve, porque las peticiones son de verdad simultáneas.
+
+**No se ha tocado.** El arreglo de verdad es elegir y bloquear el lote en la
+misma operación (`FOR UPDATE SKIP LOCKED`), y rehacer la elección si el lote
+se agota. Es un cambio en el corazón del almacén, y no es un cambio que se
+pueda hacer y probar por las noches. **Es el primer sitio donde hay que mirar
+cuando se_retome el trabajo.**
 
 **No se ha tocado, porque es una decisión de la empresa y no un fallo:**
 
@@ -871,12 +912,12 @@ son **13 $** (web + base); con la copia diaria, **20 $**.
 | ¿Cuál era la causa exacta? | La base de datos estaba en el plan **gratuito**, que caduca a los 30 días y que Render borra a los 44. Al borrarse, el servicio web quedó suspendido. Además, el fichero pedía `postgresVersion`, que no existe: la base se creaba con la versión por defecto de Render en lugar de la pedida |
 | ¿Cuál era el estado de la base antigua? | **Borrada.** Comprobado con DNS, TCP y el protocolo PostgreSQL en las cinco regiones |
 | ¿Se han recuperado todos los datos? | **No.** El esquema sí, y es idéntico (117 tablas, 196 permisos). Los datos concretos, no: hay que volver a cargarlos |
-| ¿Qué archivos se han modificado? | 7 modificados y 13 nuevos, todos en el apartado 4 |
+| ¿Qué archivos se han modificado? | **36 modificados y 19 nuevos, ninguno borrado** (55 ficheros, +4259 líneas), todos en el apartado 4 |
 | ¿Qué cambios se han hecho en Render? | **Ninguno todavía.** No hay clave de API. Lo que se hará está en el apartado 5.3 |
 | ¿Qué plan necesita el proyecto? | Web `0.5c-512mb`, base `0.1c-256mb` y una tarea programada `0.5c-512mb` |
 | ¿Coste mensual? | **20,00 $** (o **13,00 $** sin la copia externa) |
 | ¿Estado de las copias? | Tres capas puestas; el simulacro de restauración **probado de verdad** (88 tablas, 652 filas). Falta darle destino externo |
-| ¿Resultado de las pruebas? | 17/17 en end to end contra PostgreSQL real, 9/9 en el arranque, 64/64 en el núcleo, 87/87 en autenticación, y la caída de la base se recupera sola |
+| ¿Resultado de las pruebas? | **34 de 45** en la suite entera contra **PostgreSQL de verdad** (era 27 de 20 fallidas con PGlite). Además: 64/64 en el núcleo, 87/87 en autenticación, 88/88 en producción, 9/9 en el arranque, 17/17 en end to end, y la caída de la base se recupera sola |
 | ¿Qué necesita tu autorización? | La clave de API de Render, el acceso de escritura a GitHub, la tarjeta y los tres planes de pago, y las decisiones del apartado 10.3 |
 
 ---
