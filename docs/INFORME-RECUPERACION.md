@@ -49,7 +49,7 @@ y el pago. Hasta ese momento no se ha tocado nada en tu cuenta de Render.
 
 ## 1 · LA CAUSA EXACTA DEL PROBLEMA
 
-No hay una sola causa. Hay tres, y las tres importan.
+No hay una sola causa. Hay cuatro, y las cuatro importan.
 
 ### 1.1 · La causa principal: la base de datos estaba en el plan gratuito
 
@@ -89,15 +89,31 @@ Y cuando la base desaparece, el servicio web que estaba atado a ella queda
 suspendido. De ahí el `503` con `x-render-routing: suspend` que devuelve la
 dirección.
 
-### 1.2 · La causa segunda: un identificador de plan que ya no existe
+### 1.2 · La causa segunda: la base ni siquiera usaba la versión que el fichero pedía
 
-El mismo fichero pedía `plan: starter` para el servicio web. Ese identificador
-**ya no está en el esquema de Render**: los planes se llaman ahora `0.5c-512mb`
-(0,5 vCPU / 512 MB), `1c-2g`, `2c-4g`…
+El mismo fichero pedía la base así:
 
-El resultado: el fichero de infraestructura **no se podía aplicar**. Eso no fue
-la causa de la suspensión —la base ya estaba caída para entonces—, pero hacía
-que la configuración de producción no fuera siquiera utilizable.
+```yaml
+databases:
+  - name: sahel-db
+    plan: free
+    postgresVersion: "15"
+```
+
+La clave `postgresVersion` **no existe** en el esquema de Render: la que vale es
+`postgresMajorVersion`. Y una clave desconocida **no da error: simplemente se
+ignora**. Así que Render se iba a crear la base con **su versión por defecto**,
+no con la 15 que el fichero pedía.
+
+No fue lo que tumbó el servicio —la base ya estaba caída para entonces—, pero es
+justamente el tipo de fallo que no se ve: el fichero parece estar describiendo
+algo y no lo está describiendo.
+
+> **Una precisión, porque importa no equivocarse:** el `plan: starter` del
+> servicio web **sí** era válido. Es un alias antiguo del plan de 512 MB, y
+> Render lo sigue aceptando. En la versión nueva de `render.yaml` se ha puesto
+> el identificador actual (`0.5c-512mb`) por claridad, no porque estuviera roto.
+> El problema de plan de verdad era el `free` de la base, del apartado 1.1.
 
 ### 1.3 · La causa tercera: una base nueva no se podía montar
 
@@ -295,7 +311,7 @@ orden, de mejor a peor:
 
 | Archivo | Qué es |
 |---|---|
-| `render.yaml` | Reescrito: planes de pago válidos, base sin caducidad, salud con reinicio, `preDeployCommand` con las migraciones, 120 s de cierre limpio, tarea programada de copia diaria |
+| `render.yaml` | Reescrito: planes de pago válidos, base sin caducidad, salud con reinicio, `preDeployCommand` con las migraciones, 120 s de cierre limpio, tarea programada de copia diaria. Corregida la clave `postgresVersion` → `postgresMajorVersion` |
 | `infra/Dockerfile.respaldo` | Imagen mínima (Alpine + cliente PostgreSQL + Python) para las tareas programadas |
 | `infra/respaldo-postgres.sh` | La copia diaria: vuelca, **comprueba que se lee**, suma, comprime, manda fuera de Render y poda las viejas |
 | `infra/drill-restauracion.sh` | El simulacro: restaura la copia en una base temporal y compara **el número de filas de las 88 tablas** |
@@ -548,6 +564,7 @@ AVISO: se ha perdido una conexión con la base de datos: terminating connection 
 | End to end contra PostgreSQL real | **17 / 17** *(nueva)* |
 | Simulador de restauración | **88 tablas, 652 filas, cuadran** |
 | Volcado de la base | **537 KB, 1172 entradas, se lee bien** |
+| Fichero de infraestructura contra el esquema oficial de Render | **✓ válido** (se corrige `postgresVersion` → `postgresMajorVersion`) |
 
 ### 9.5 · Los tres fallos que aparecieron al arreglar el arranque
 
@@ -606,7 +623,7 @@ son **13 $** (web + base); con la copia diaria, **20 $**.
 
 | Pregunta | Respuesta |
 |---|---|
-| ¿Cuál era la causa exacta? | La base de datos estaba en el plan **gratuito**, que caduca a los 30 días y que Render borra a los 44. Al borrarse, el servicio web quedó suspendido. Además, el fichero de infraestructura usaba un identificador de plan que ya no existe |
+| ¿Cuál era la causa exacta? | La base de datos estaba en el plan **gratuito**, que caduca a los 30 días y que Render borra a los 44. Al borrarse, el servicio web quedó suspendido. Además, el fichero pedía `postgresVersion`, que no existe: la base se creaba con la versión por defecto de Render en lugar de la pedida |
 | ¿Cuál era el estado de la base antigua? | **Borrada.** Comprobado con DNS, TCP y el protocolo PostgreSQL en las cinco regiones |
 | ¿Se han recuperado todos los datos? | **No.** El esquema sí, y es idéntico (117 tablas, 196 permisos). Los datos concretos, no: hay que volver a cargarlos |
 | ¿Qué archivos se han modificado? | 7 modificados y 13 nuevos, todos en el apartado 4 |

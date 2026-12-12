@@ -52,10 +52,17 @@ tenía con qué trabajar.
 
 ### 1.3 · El segundo problema, más callado
 
-El mismo fichero usaba `plan: starter` para el servicio web. Ese identificador
-**ya no existe** en el esquema de Render (ahora los planes se llaman
-`0.5c-512mb`, `1c-2g`…). Un fichero de infraestructura que no se puede aplicar
-no es un fichero de infraestructura.
+El mismo fichero pedía la base con `postgresVersion: "15"`. La clave que vale
+en Render es `postgresMajorVersion`: **`postgresVersion` no existe**, y una
+clave desconocida no da error, simplemente se ignora. Es decir: la base se
+creaba con **la versión por defecto de Render**, no con la que el fichero pedía.
+
+Un fichero de infraestructura que parece estar describiendo algo y no lo
+describe no es un fichero de infraestructura.
+
+> El `plan: starter` del servicio web, en cambio, **sí** era válido (es un alias
+> antiguo del plan de 512 MB). En el `render.yaml` nuevo se usa el
+> identificador actual, `0.5c-512mb`, por claridad.
 
 ### 1.4 · El tercer problema, el más caro
 

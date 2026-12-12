@@ -195,7 +195,10 @@ databases:
   # ── LA BASE DE DATOS ────────────────────────────────────────────────────
   - name: sahel-db
     plan: 0.1c-256mb       # 0.1 vCPU / 256 MB — de pago, sin caducidad
-    postgresVersion: "16"
+    # La clave se llama `postgresMajorVersion`. Con `postgresVersion` —que es lo
+    # que tenía el fichero anterior— Render la ignora y se queda con su
+    # versión por defecto, que no es la que el proyecto quiere.
+    postgresMajorVersion: "16"
     # 5 GB. De pago. Se puede crecer sin parar el servicio, pero no encoger.
     diskSizeGB: 5
     # El disco crece solo si la base lo necesita, y se paga solo lo que usa.
