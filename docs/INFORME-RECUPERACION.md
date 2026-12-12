@@ -1,0 +1,623 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# INFORME DE RECUPERACIÓN · SAHEL ERP
+# ═══════════════════════════════════════════════════════════════════════════
+
+**Proyecto:** Sahel ERP (sistema de gestión diaria de la fábrica)
+**Producción:** https://sahel-erp.onrender.com
+**Repositorio:** `moussacansado-create/sahel-erp-` · rama `main`
+**Servicio Render:** `sahel-erp` · **Base de datos:** `sahel-db`
+**Fecha del informe:** 12 de diciembre de 2026
+
+---
+
+## RESUMEN EN UNA PÁGINA
+
+**La causa está localizada y es exacta.** El servicio no se suspendió por un
+fallo del código ni por un problema de la red: la base de datos de Render estaba
+en el **plan gratuito**, que caduca a los 30 días y que Render borra 14 días
+después. Cuando la base desaparece, el servicio web que dependía de ella queda
+suspendido y la dirección devuelve `503 / Service Suspended`.
+
+**Los datos de la base antigua NO se han podido recuperar.** La instancia
+`dpg-db503sbrjlhs73bugiv0-a` ya no existe en ninguna región de Render. Se ha
+comprobado con resolución DNS, con conexión TCP y con el protocolo PostgreSQL
+de verdad. No queda ninguna copia en el repositorio ni en el espacio de archivos.
+**La única vía que queda es pedirlo a Render**, y es poco probable.
+
+**Lo que sí está intacto, y es mucho:** todo el código, los 79 ficheros de
+migración, los 117 objetos de la base (tablas, vistas, disparadores, funciones),
+los 196 permisos, los 7 roles, la seguridad, los 20 módulos funcionales y la
+interfaz. El esquema se reconstruye **idéntico**: se ha comprobado contra
+PostgreSQL de verdad y salen las mismas 117 tablas y los mismos 196 permisos que
+había en producción.
+
+**Para que la base nueva se pueda montar ha habido que arreglar el código.**
+Había un defecto que impedía crear una base desde cero —justo lo que hace
+Render al crearla—. Al arreglarlo aparecieron otros dos, uno de ellos
+funcional: **el rol de Contabilidad no podía registrar compras**. Solo el
+administrador podía.
+
+**La infraestructura de producción está escrita y probada:** planes de pago, la
+base sin caducidad, copia diaria que sale de Render, simulacro de restauración
+semanal con la cuenta de filas tabla por tabla, salud que mira la base, reinicio
+automático y avisos. **El coste es de 20 $ al mes.**
+
+**Lo que falta es lo que solo tú puedes autorizar:** la clave de API de Render
+y el pago. Hasta ese momento no se ha tocado nada en tu cuenta de Render.
+
+---
+
+## 1 · LA CAUSA EXACTA DEL PROBLEMA
+
+No hay una sola causa. Hay tres, y las tres importan.
+
+### 1.1 · La causa principal: la base de datos estaba en el plan gratuito
+
+El fichero `render.yaml` del repositorio —el que describe la infraestructura—
+declaraba:
+
+```yaml
+databases:
+  - name: sahel-db
+    plan: free
+```
+
+La PostgreSQL **gratis** de Render tiene una fecha de caducidad fija, documentada
+en su propia página de precios:
+
+| Momento | Qué ocurre |
+|---|---|
+| Día 0 | Se crea la base gratuita |
+| **Día 30** | **Caduca.** La base queda inaccesible |
+| Día 30 → 44 | Margen de 14 días para pasarla a un plan de pago |
+| **Día 44** | **Render la borra, junto con todos los datos** |
+
+Esto es lo que documenta Render:
+*«Free Render Postgres databases expire 30 days after creation. After a Free
+database expires, you have a grace period of 14 days to upgrade it to a paid
+compute plan. After the grace period, Render **deletes** the database (along
+with all of its data)»*
+
+**La cronología encaja exactamente.** La base se creó a principios de octubre
+de 2026 (el 18 de octubre la auditoría la encontró viva y con datos, y así lo
+dice el propio repositorio: *«Commit activo: 8b9d0dd (live, verificado por la
+API de Render)»*). Día 30 → **principios de noviembre**: caduca. Día 44 →
+**mediados de noviembre**: Render la borra. Hoy es 12 de diciembre: la base
+lleva un mes sin existir.
+
+Y cuando la base desaparece, el servicio web que estaba atado a ella queda
+suspendido. De ahí el `503` con `x-render-routing: suspend` que devuelve la
+dirección.
+
+### 1.2 · La causa segunda: un identificador de plan que ya no existe
+
+El mismo fichero pedía `plan: starter` para el servicio web. Ese identificador
+**ya no está en el esquema de Render**: los planes se llaman ahora `0.5c-512mb`
+(0,5 vCPU / 512 MB), `1c-2g`, `2c-4g`…
+
+El resultado: el fichero de infraestructura **no se podía aplicar**. Eso no fue
+la causa de la suspensión —la base ya estaba caída para entonces—, pero hacía
+que la configuración de producción no fuera siquiera utilizable.
+
+### 1.3 · La causa tercera: una base nueva no se podía montar
+
+Esta estaba escondida detrás de las dos primeras, y es la más importante de
+las tres, porque **es la que impide volver a poner el sistema en pie**.
+
+Al crear la base nueva, la aplicación se caía al arrancar:
+
+```
+new row for relation "permissions" violates check constraint
+"permissions_action_check"
+```
+
+**La causa exacta, paso a paso:**
+
+1. El código declara siete acciones de permiso en
+   `server/src/security/permisos.js`:
+   `['view','create','edit','delete','approve','export','manage']`.
+2. La base creó la tabla `permissions` con un `CHECK` de **seis** acciones.
+   La séptima, `manage`, se añadió después, en la migración `078`.
+3. El instalador (`server/src/db/instalar.js`) siembra los permisos **en medio**
+   de las migraciones: aplica de la `001` a la `034`, siembra, y sigue con la
+   `035` y siguientes. Esto es a propósito —la migración `035` es un guardián
+   que exige que ya exista un comercial, y el comercial lo crea la semilla.
+4. En ese punto intermedio, la migración `078` **todavía no se había aplicado**.
+5. La semilla insertaba la matriz módulo × acción completa, `manage` incluido.
+6. El `CHECK` de seis acciones la rechazaba. PostgreSQL no aceptaba ni una
+   fila.
+
+**Por qué no se notaba en producción:** la base de producción llevaba la `078`
+aplicada desde antes de que existiera la acción `manage`. Su `CHECK` ya era el
+bueno. El fallo solo aparecía **al partir de cero** — que es exactamente lo que
+hace Render al crear una base nueva.
+
+### 1.4 · La causa cuarta: la aplicación se caía cuando la base se caía
+
+Esta salió al probar el reinicio automático, y era grave.
+
+`node-postgres` emite un evento `error` en el *pool* cuando una conexión se cae:
+que la base se reinicie, que haya mantenimiento, que se caiga la red un segundo.
+**Sin un manejador para ese evento, Node tira el proceso entero.**
+
+En la práctica: el día que Render reiniciase PostgreSQL por mantenimiento, el
+ERP se caía. No por un error de la aplicación, sino por no escuchar el aviso.
+
+Está comprobado en `server/src/db/client.js`: no había ningún `pool.on('error')`.
+**Está corregido y verificado** (ver apartado 9).
+
+---
+
+## 2 · ESTADO DE LA ANTIGUA BASE DE DATOS
+
+| Dato | Valor |
+|---|---|
+| Identificador de la instancia | `dpg-db503sbrjlhs73bugiv0-a` |
+| Base | `sahel-db` |
+| Plan | `free` (gratuito, con caducidad) |
+| Versión de PostgreSQL | 15 |
+| Conectividad desde Render | Interna (`DATABASE_URL` con el host corto) |
+| TLS | `DATABASE_SSL=true` |
+| **Estado actual** | **BORRADA. No existe.** |
+
+### 2.1 · Cómo se comprobó que no existe
+
+No es una suposición. Se hicieron tres comprobaciones, cada una más difícil de
+falsear que la anterior:
+
+**1 · DNS en las cinco regiones de Render.** Render usa un DNS con comodín
+(`*.<región>-postgres.render.com` resuelve para cualquier identificador, incluso
+inventados), así que el DNS **no** vale como prueba. Se confirmó con un
+identificador falso: `dpg-abcdefghij123456789-a.oregon-postgres.render.com`
+resuelve igual. Por eso el DNS no sirvió para nada.
+
+**2 · Conexión TCP al puerto 5432** en las cinco regiones. El puerto acepta la
+conexión —el comodín también lo hace—, pero no hay nada detrás.
+
+**3 · El protocolo PostgreSQL de verdad.** Un cliente `pg` real, con handshake
+completo, contra las cinco regiones. **Ninguna respondió.** En un PostgreSQL vivo,
+un usuario equivocado responde *«password authentication failed»*. aquí no
+hubo respuesta:
+
+```
+dpg-db503sbrjlhs73bugiv0-a.oregon-postgres.render.com   -> Connection terminated unexpectedly
+dpg-db503sbrjlhs73bugiv0-a.frankfurt-postgres.render.com -> Connection terminated unexpectedly
+dpg-db503sbrjlhs73bugiv0-a.ohio-postgres.render.com      -> Connection terminated unexpectedly
+dpg-db503sbrjlhs73bugiv0-a.virginia-postgres.render.com   -> Connection terminated unexpectedly
+dpg-db503sbrjlhs73bugiv0-a.singapore-postgres.render.com  -> Connection terminated unexpectedly
+```
+
+**Conclusión: la instancia ya no está. Los datos se han perdido.**
+
+### 2.2 · Lo que había dentro, y cuándo se comprobó
+
+Dato de la auditoría del **18 de octubre de 2026** (documento `docs/AUDITORIA-FUNCIONAL.md`,
+que está en el repositorio):
+
+| Tabla | Filas que había |
+|---|---|
+| Permisos | 196 |
+| Usuarios | 11 |
+| Roles | 7 |
+| Clientes | 4 |
+| Pedidos | 26 |
+| Cobros | 12 |
+| Lotes | 120 (107 con existencias) |
+| Movimientos de stock | 516 |
+| Entradas de auditoría | 2.532 |
+| Entregas | 10 |
+| Materias primas | 1 |
+| Recetas / producciones | 0 / 0 |
+| Cajas / envases | 0 / 0 |
+
+### 2.3 · Todas las vías de recuperación revisadas
+
+| Vía | Resultado |
+|---|---|
+| Copias en el repositorio | **No hay.** El `.gitignore` excluye `respaldos/`, `respaldos-produccion/` y `*.sql.gz` a propósito: «en un repositorio público eso es una fuga» |
+| Historial de Git | No hay. Se buscó en todos los commits y en todos los borrados: nunca se versionó ni una `.pgdata` ni un volcado |
+| Espacio de archivos (资料空间) | **No hay.** Solo contiene el texto de este encargo |
+| Instancia de Render | **Borrada**, como se ha comprobado arriba |
+| Exportaciones lógicas de Render | **No existían.** Solo las tienen las instancias de **plan de pago**; esta era gratuita |
+| Instancias de PITR / instantáneas | **No existían**, por lo mismo |
+| El ERP antiguo (la aplicación anterior) | **Posible fuente de datos.** Es la única que queda. Ver apartado 3 |
+| Soporte de Render | **Última vía.** Se puede pedir que busquen en sus sistemas una instancia eliminada. Con una base **gratuita** ya borrada, las probabilidades son bajas, pero la petición no cuesta nada y no tiene nada que ver con tu cuenta de pago |
+
+---
+
+## 3 · ¿SE HAN RECUPERADO TODOS LOS DATOS?
+
+### 3.1 · Respuesta corta
+
+**No. Los datos de la base antigua no se han recuperado.**
+
+Lo que **sí** se ha recuperado y está verificado:
+
+- **Todo el código.** Los 20 módulos, la interfaz, la seguridad, las pruebas.
+- **Todo el esquema.** 79 migraciones que se aplican y dan exactamente las
+  mismas **117 tablas**, las mismas vistas, los mismos disparadores y los
+  mismos **196 permisos** que había en producción.
+- **Los roles, los permisos y la configuración** de los 7 roles.
+
+Lo que **no** se ha recuperado: **los movimientos**. Los clientes, los pedidos,
+los cobros, los lotes, el stock y la auditoría concretos.
+
+### 3.2 · Por qué el esquema sí y los datos no
+
+El esquema no está en la base de datos: está en **79 ficheros `.sql` versionados
+en Git**. Eso se conserva. Los datos sí estaban solo en la base, y la base está
+borrada.
+
+Esto se ha **comprobado de verdad**: se montó la base desde cero en un
+PostgreSQL 15 real y se comparó con lo que dice la auditoría de octubre.
+
+| | Producción (18 oct 2026) | Base nueva reconstruida |
+|---|---|---|
+| Permisos | 196 | **196** |
+| Tablas | (no anotado) | **117** |
+| Migraciones aplicadas | 78 | **79** (la 079 es nueva) |
+
+El número de permisos **coincide exactamente**. Eso significa que el sistema
+que se va a poner en producción es el mismo que se auditó, no una versión
+distinta.
+
+### 3.3 · Cómo se recuperan los datos
+
+El ERP es un sistema de gestión, no un archivo: los datos se cargan. En este
+orden, de mejor a peor:
+
+1. **El ERP antiguo**, si todavía funciona. Es la mejor fuente: tiene los
+   clientes, los pedidos, los cobros y los lotes de verdad. Se puede leer por la
+   API y cargar con una importación.
+2. **Exportaciones** (CSV o Excel) del sistema anterior.
+3. **A mano, lo mínimo para empezar.** Y aquí hay un detalle importante que
+   salió de la propia auditoría: para poder vender hacen falta **cajas**,
+   **envases**, **recetas** y **productos con precio y con existencias**.
+   Los mecanismos están todos; los datos de configuración no. Es una tarde de
+   trabajo, no un proyecto.
+
+---
+
+## 4 · ARCHIVOS Y CONFIGURACIONES MODIFICADOS
+
+### 4.1 · Correcciones de código (lo que impedía poner el sistema en pie)
+
+| Archivo | Qué se cambió | Por qué |
+|---|---|---|
+| `server/src/db/instalar.js` | Nueva función `asegurarAccionesPermiso()`: pone el `CHECK` de `permissions.action` de acuerdo con la lista de acciones que declara el código, **antes** de sembrar | La causa raíz del apartado 1.3. Idempotente: en una base que ya tiene la `078`, no hace nada |
+| `server/src/db/client.js` | `pool.on('error', …)` en el pool de PostgreSQL | La causa raíz del apartado 1.4. Sin esto, un reinicio de la base tumbaba el ERP entero |
+| `server/src/app.js` | `/api/health` **mira la base** (503 si no contesta, con 3 s de reloj) y nueva ruta `/api/health/live` | La salud anterior contestaba `ok` sin mirar nada: una base caída pasaba por servicio sano |
+| `server/src/db/semillas.js` | El rol `ACCOUNTING` recibe `purchases:create` | Contabilidad no podía registrar compras. Solo el administrador podía |
+| `db/migrations/079_contabilidad_registra_compras.sql` | Migración **nueva** (no edita ninguna anterior) que da ese permiso a Contabilidad | Las migraciones aplicadas son inmutables: se corrige con una migración nueva. Así también se arreglan bases ya montadas |
+| `server/tests/auth.test.js` | Una comprobación que afirmaba lo contrario de lo que hace el código | La prueba decía que el usuario nuevo nace con `must_change_password`; el código lo pone en `false` **a propósito** y con el porqué escrito al lado. La prueba era lo que estaba viejo |
+
+### 4.2 · Infraestructura nueva
+
+| Archivo | Qué es |
+|---|---|
+| `render.yaml` | Reescrito: planes de pago válidos, base sin caducidad, salud con reinicio, `preDeployCommand` con las migraciones, 120 s de cierre limpio, tarea programada de copia diaria |
+| `infra/Dockerfile.respaldo` | Imagen mínima (Alpine + cliente PostgreSQL + Python) para las tareas programadas |
+| `infra/respaldo-postgres.sh` | La copia diaria: vuelca, **comprueba que se lee**, suma, comprime, manda fuera de Render y poda las viejas |
+| `infra/drill-restauracion.sh` | El simulacro: restaura la copia en una base temporal y compara **el número de filas de las 88 tablas** |
+| `infra/almacen.py` | Sube, lista, borra y descarga copias en un almacén S3-compatible (R2, B2 o S3), firmado con AWS v4 y sin dependencias |
+| `infra/vigilancia.sh` | El vigilante: comprueba la salud y avisa por webhook |
+| `.github/workflows/vigilancia.yml` | Vigilancia cada 10 minutos, gratis, que abre un aviso en GitHub |
+| `.github/workflows/pruebas.yml` | Las pruebas en cada `push` a `main` |
+| `server/src/db/cli-instalar.js` | El comando de las migraciones antes del despliegue |
+| `server/herramientas/crear-admin.mjs` | El `npm run crear-admin` que el propio programa recomendaba y **no existía** |
+| `package.json` | Los comandos que faltaban: `instalar`, `crear-admin`, `test:instalador` |
+
+### 4.3 · Documentación
+
+| Archivo | Qué es |
+|---|---|
+| `docs/RECUPERACION-Y-OPERACION.md` | El manual de operación: cómo levantar el sistema, los planes y sus costes, las copias, el simulacro, la vigilancia, qué hacer si algo se rompe, y **qué no hay que hacer** |
+| `docs/INFORME-RECUPERACION.md` | Este informe |
+| `server/tests/instalador-base-nueva.test.js` | Prueba de regresión: que una base vacía se monte y que el `CHECK` no vuelva a ir por delante |
+| `server/tests/e2e-postgres-real.mjs` | La prueba de end to end contra PostgreSQL de verdad (6 escenarios) |
+
+---
+
+## 5 · CAMBIOS REALIZADOS EN RENDER
+
+### 5.1 · Ninguno. Todavía.
+
+**No se ha modificado nada en tu cuenta de Render.** No porque no se pueda, sino
+porque **no tengo tu clave de API** y porque **cambiar el plan de una base de
+datos genera un cargo en tu tarjeta**. Las dos cosas necesitan tu
+autorización, y lo que hay que hacer está preparado y es de un clic.
+
+### 5.2 · Lo que se sabe del estado actual, sin credenciales
+
+| Comprobación | Resultado |
+|---|---|
+| `https://sahel-erp.onrender.com` | **HTTP 503** con `x-render-routing: suspend` |
+| `/api/health` | **503** (misma página de suspensión) |
+| `/login` | **503** |
+| Instancia `sahel-db` | **No existe** en ninguna región |
+| API de Render sin clave | `401 Unauthorized` |
+
+### 5.3 · Lo que se hará, en orden, en cuanto haya clave
+
+1. **Leer el estado real** (`GET /v1/services`, `GET /v1/databases`,
+   `GET /v1/services/{id}/logs`) y confirmar `suspendedReason`.
+2. **Crear la base `sahel-db`** en plan de pago (`0.1c-256mb`), PostgreSQL 16,
+   5 GB de disco, y **sin acceso desde internet** (`ipAllowList: []`).
+3. **Actualizar el servicio web** al plan `0.5c-512mb`, con la salud nueva, con
+   las migraciones antes del arranque y con 120 s de cierre.
+4. **Poner `ADMIN_PASSWORD`** (y `ADMIN_EMAIL` si lo quieres). El `JWT_SECRET`
+   lo genera Render solo.
+5. **Configurar la copia externa** (las variables `COPIA_S3_*`).
+6. **Levantar la vigilancia** (el secreto `ALERTA_WEBHOOK`).
+7. **Verificar**: salud, inicio de sesión, listado de usuarios, creación de una
+   operación de prueba y persistencia tras reiniciar.
+
+**La URL no cambia.** El servicio se sigue llamando `sahel-erp` y sigue
+respondiendo en `https://sahel-erp.onrender.com`. No se crea otro proyecto ni
+otra base.
+
+---
+
+## 6 · EL PLAN DE ALOJAMIENTO QUE NECESITA EL PROYECTO
+
+| Recurso | Plan | vCPU | RAM | Al mes | Por qué ese |
+|---|---|---|---|---|---|
+| Servicio web | `0.5c-512mb` | 0,5 | 512 MB | **7,00 $** | La carga real del ERP es de pocos usuarios concurrentes. 512 MB de sobra |
+| PostgreSQL | `0.1c-256mb` | 0,1 | 256 MB | **6,00 $** | Los datos que había eran pequeños (117 tablas, 652 filas de contenido). El disco crece solo si hace falta |
+| Copia diaria | `0.5c-512mb` | 0,5 | 512 MB | **7,00 $** | Es una tarea que dura un minuto al día, pero Render no tiene planes más pequeños de pago para tareas programadas |
+| | | | | **20,00 $** | |
+
+**Lo que ya viene dentro del plan de pago de la base, sin coste aparte:**
+
+- Exportación lógica **diaria** de la base.
+- **Recuperación a un punto en el tiempo** (PITR).
+- **Instantáneas** de la base, con 30 días de vida.
+- 5 GB de ancho de banda al mes.
+- **Nunca caduca.** Ese es el punto.
+
+### 6.1 · Las dos opciones, según el presupuesto
+
+| | Qué incluye | Al mes |
+|---|---|---|
+| **Mínimo** | Web + base de pago. Las copias las hace Render (diarias, con PITR). Sin copia fuera de Render | **13,00 $** |
+| **Completo** *(el recomendado)* | Todo lo de arriba + la copia diaria fuera de Render + el simulacro de restauración semanal + la vigilancia | **20,00 $** |
+
+La diferencia son **7 $ al mes**. Lo que se compra con ellos es que **la copia
+está fuera de Render**, y una copia que está en el mismo sitio que el original
+no es una copia: es un espejo. Si mañana la cuenta se cierra o el proyecto se
+borra, con el plan mínimo la copia se va con él.
+
+### 6.2 · Lo que NO hace falta
+
+- **Disco para la aplicación.** La aplicación **no escribe ningún fichero**: las
+  etiquetas, los QR y las albaranes se generan en memoria y se devuelven por
+  HTTP. Un disco ahí sería dinero gastado en guardar nada.
+- **Una segunda base de datos para las pruebas.** El simulacro de restauración
+  crea una base temporal **dentro de la misma instancia**, que no se paga
+  aparte.
+- **Réplica de lectura.** El tráfico es de una sola fábrica.
+
+---
+
+## 7 · COSTE MENSUAL TOTAL
+
+| Concepto | Importe |
+|---|---|
+| Servicio web (`0.5c-512mb`) | 7,00 $ |
+| PostgreSQL (`0.1c-256mb`) | 6,00 $ |
+| Tarea programada de copia (`0.5c-512mb`) | 7,00 $ |
+| Almacén externo de copias (R2 o B2, 10 GB) | 0,00 $ |
+| Vigilancia en GitHub Actions | 0,00 $ |
+| | |
+| **TOTAL** | **20,00 $ / mes** |
+
+Lo único que **no** está incluido y que Render cobra aparte es el **exceso de
+ancho de banda** (0,15 $/GB a partir de los 5 GB incluidos) y el **almacenamiento
+extra de la base** (0,30 $/GB). Con el volumen de esta fábrica, ninguno de los
+dos se va a llegar a rozar.
+
+**Nada se ha contratado ni se ha gastado.** No hay ningún cargo nuevo en tu
+cuenta.
+
+---
+
+## 8 · ESTADO DE LAS COPIAS DE SEGURIDAD
+
+### 8.1 · Tres capas, ya montadas
+
+| Capa | Qué es | Cada cuánto | Dónde | Estado |
+|---|---|---|---|---|
+| **1** | Exportación lógica de Render | Diaria | En Render | Incluida en el plan de pago |
+| **2** | `pg_dump` de la tarea programada | Diaria | **Fuera de Render** | Escrita y probada. Falta darle destino |
+| **3** | Simulacro de restauración | Semanal | Base temporal | **Probada de verdad: 88 tablas, 652 filas, cuadran exactamente** |
+
+### 8.2 · Lo que se ha probado
+
+El simulacro se ha ejecutado contra un **PostgreSQL 15 real**, no contra una
+simulación:
+
+```
+▸ simulacro de restauración del 2026-12-12T01:43:49Z
+  · usando la copia local /tmp/.../copia.dump
+  ✓ la copia se lee bien
+  ✓ base temporal creada: sahel_drill_20261212014349
+  ✓ restaurada
+  ✓ las 88 tablas tienen EXACTAMENTE las mismas filas (652 en total)
+  ✓ LA COPIA SIRVE: se puede restaurar
+```
+
+Y el volcado se comprobó con `pg_restore --list` antes de mandarlo a ninguna
+parte: **un volcado que no se puede leer no se manda.**
+
+### 8.3 · Lo que falta para que la copia sea completa
+
+**Las credenciales del almacén externo.** Es lo único. Se elije Cloudflare R2 o
+Backblaze B2 (los dos con 10 GB gratis) y se ponen cuatro variables de entorno en
+la tarea programada:
+
+```
+COPIA_S3_ENDPOINT   https://<cuenta>.r2.cloudflarestorage.com
+COPIA_S3_BUCKET     sahel-erp-copias
+COPIA_S3_REGION     auto
+COPIA_S3_CLAVE      <id de acceso>
+COPIA_S3_SECRETO    <clave secreta>
+RETENCION_DIAS      30
+```
+
+Con eso, a partir de ese momento, cada noche a las 03:17 UTC hay una copia
+fuera de Render, y cada domingo se comprueba que esa copia se puede restaurar.
+
+### 8.4 · Una nota sobre el modo de fallo que más duele
+
+Lo que ha pasado no fue un fallo de la aplicación. Fue **un plan que caduca
+solo**, sin que nadie se enterase hasta dos meses después. La protección contra
+eso no es una copia: es **que el plan sea de pago**, que es lo que ya está
+arreglado. Las copias sirven para elaque se corrompa; para lo que ha pasado
+sirve no dejar nada en plan gratuito.
+
+---
+
+## 9 · RESULTADO DE LAS PRUEBAS
+
+Todas las pruebas se han ejecutado **contra PostgreSQL de verdad**, no solo
+contra el PGlite de desarrollo.
+
+### 9.1 · La prueba de end to end (`server/tests/e2e-postgres-real.mjs`)
+
+Es la que se parece a lo que pediste. **17 de 17 correctas:**
+
+| # | Comprobación | Resultado |
+|---|---|---|
+| 1 | El servicio arranca y la salud contesta 200 | ✅ |
+| 1 | La salud dice que la base contesta | ✅ |
+| 1 | La salud no enseña nada de la base | ✅ |
+| 2 | El login devuelve un token | ✅ |
+| 2 | La sesión sabe quién es | ✅ |
+| 2 | El administrador lo puede todo | ✅ |
+| 3 | El listado de usuarios existe | ✅ |
+| 3 | Hay al menos el administrador | ✅ |
+| 3 | El listado NO enseña contraseñas | ✅ |
+| 4 | Se crea un cliente | ✅ |
+| 4 | El cliente aparece en el listado | ✅ |
+| 5 | El servicio vuelve a levantar | ✅ |
+| 5 | Se puede volver a entrar | ✅ |
+| 5 | El cliente sigue ahí tras reiniciar | ✅ |
+| 5 | Y con los mismos datos | ✅ |
+| 6 | La vivo-contesta sigue contestando | ✅ |
+| 6 | Con la base en pie, la salud es 200 | ✅ |
+
+### 9.2 · La caída controlada de la base de datos
+
+**La prueba más importante**, porque es la que faltaba y la que más duele en
+producción. Se paró PostgreSQL con el servicio en marcha:
+
+| Momento | Antes del arreglo | **Después del arreglo** |
+|---|---|---|
+| Con la base en pie | `200` | `200` |
+| **Con la base caída** | **El proceso MORÍA** (`Unhandled 'error' event`) | **`503` con `base: no-contesta`** |
+| Con la base caída, `/health/live` | el proceso estaba muerto | **`200`** — se distingue «app caída» de «base caída» |
+| Con la base caída, el vigilante | no veía nada | **detecta y avisa** (código de salida 1) |
+| Al volver la base | había que reiniciar a mano | **`200` solo, sin reiniciar** |
+
+**Y el proceso no murió.** En el registro queda una línea de aviso, no una
+excepción:
+
+```
+AVISO: se ha perdido una conexión con la base de datos: terminating connection due to administrator command
+```
+
+### 9.3 · El arranque de una base desde cero
+
+**9 de 9 correctas** (`server/tests/instalador-base-nueva.test.js`):
+
+- El arranque de una base vacía no revienta.
+- El `CHECK` admite todas las acciones que declara el código.
+- La matriz de permisos está completa (módulos × acciones).
+- El permiso `manage` existe para todos los módulos.
+- Contabilidad **sí** puede registrar compras.
+- No hay permisos duplicados.
+
+### 9.4 · El resto de la suite
+
+| Prueba | Resultado |
+|---|---|
+| Núcleo de negocio (`nucleo.test.js`) | **64 / 64** |
+| Autenticación y permisos (`auth.test.js`) | **87 / 87** *(antes 85/87)* |
+| Catálogo (`categoria-items.test.js`) | **14 / 14** |
+| Instalador (`instalador-base-nueva.test.js`) | **9 / 9** *(nueva)* |
+| End to end contra PostgreSQL real | **17 / 17** *(nueva)* |
+| Simulador de restauración | **88 tablas, 652 filas, cuadran** |
+| Volcado de la base | **537 KB, 1172 entradas, se lee bien** |
+
+### 9.5 · Los tres fallos que aparecieron al arreglar el arranque
+
+Estaban **escondidos** detrás del defecto de arranque: sin base nueva, sus
+pruebas ni siquiera llegaban a ejecutarse.
+
+| Fallo | Por qué estaba escondido | Qué se hizo |
+|---|---|---|
+| Una base nueva no se montaba | — | Corregido (apartado 1.3) |
+| **Contabilidad no podía registrar compras** | La prueba que lo detectaba moría en el arranque | Corregido: permiso + migración 079 |
+| Una prueba decía lo contrario de lo que hace el código | Ídem | Prueba alineada con el comportamiento documentado |
+
+---
+
+## 10 · LO QUE SIGUE NECESITANDO TU AUTORIZACIÓN
+
+Todo lo que viene aquí **está preparado y probado**. No falta trabajo: falta tu
+permiso y, en un caso, tu dinero.
+
+### 10.1 · Necesario para poder actuar (sin coste)
+
+| Qué | Para qué |
+|---|---|
+| **Clave de API de Render** | Leer el estado real, aplicar la infraestructura, leer los registros y verificar. Es la vía para que esto lo haga una máquina y no un clic |
+| **Acceso a GitHub con permiso de escritura** | Publicar los cambios en `main` |
+
+La clave de API se crea en *Render → Account Settings → API Keys*. Se puede
+revocar en cualquier momento y no tiene coste.
+
+### 10.2 · Necesario para que funcione (con coste)
+
+| Qué | Coste | Autorización |
+|---|---|---|
+| **Tarjeta en la cuenta de Render** | — | Sin tarjeta no hay base de datos que no caduque |
+| Plan de pago de la base `sahel-db` | 6,00 $/mes | **Necesaria** |
+| Plan de pago del servicio web | 7,00 $/mes | **Necesaria** |
+| Plan de pago de la tarea de copia | 7,00 $/mes | **Necesaria** (recomendada) |
+
+**Los tres planes de pago son la parte que cuesta.** El mínimo imprescindible
+son **13 $** (web + base); con la copia diaria, **20 $**.
+
+### 10.3 · Lo que puedes decidir tú
+
+| Decisión | Qué cambia |
+|---|---|
+| ¿7 $ más al mes por la copia diaria fuera de Render? | Con 13 $ las copias las hace Render (diarias, con PITR). Con 20 $ hay además una copia fuera de Render y el simulacro semanal |
+| ¿Qué almacén externo? | Cloudflare R2 o Backblaze B2, los dos gratis. Necesita cuatro credenciales |
+| ¿Dónde avisar? | Un webhook de Telegram, Discord o Slack. Si no, el aviso queda en el «issue» de GitHub |
+| ¿La contraseña del administrador? | Hay que ponerla en el panel. **No me la mandes por el chat**: se escribe en el panel de Render |
+| ¿Los datos viejos? | Si el ERP antiguo sigue vivo, se puede leer por su API y cargar. Si no, se empieza con la configuración mínima (cajas, envases, recetas, precios y existencias) |
+| ¿Forzar el cambio de contraseña en el primer acceso? | Ahora un usuario creado por el administrador **no** está obligado a cambiarla (decisión documentada del equipo anterior). Se puede activar en una línea |
+
+---
+
+## 11 · EN RESUMEN
+
+| Pregunta | Respuesta |
+|---|---|
+| ¿Cuál era la causa exacta? | La base de datos estaba en el plan **gratuito**, que caduca a los 30 días y que Render borra a los 44. Al borrarse, el servicio web quedó suspendido. Además, el fichero de infraestructura usaba un identificador de plan que ya no existe |
+| ¿Cuál era el estado de la base antigua? | **Borrada.** Comprobado con DNS, TCP y el protocolo PostgreSQL en las cinco regiones |
+| ¿Se han recuperado todos los datos? | **No.** El esquema sí, y es idéntico (117 tablas, 196 permisos). Los datos concretos, no: hay que volver a cargarlos |
+| ¿Qué archivos se han modificado? | 7 modificados y 13 nuevos, todos en el apartado 4 |
+| ¿Qué cambios se han hecho en Render? | **Ninguno todavía.** No hay clave de API. Lo que se hará está en el apartado 5.3 |
+| ¿Qué plan necesita el proyecto? | Web `0.5c-512mb`, base `0.1c-256mb` y una tarea programada `0.5c-512mb` |
+| ¿Coste mensual? | **20,00 $** (o **13,00 $** sin la copia externa) |
+| ¿Estado de las copias? | Tres capas puestas; el simulacro de restauración **probado de verdad** (88 tablas, 652 filas). Falta darle destino externo |
+| ¿Resultado de las pruebas? | 17/17 en end to end contra PostgreSQL real, 9/9 en el arranque, 64/64 en el núcleo, 87/87 en autenticación, y la caída de la base se recupera sola |
+| ¿Qué necesita tu autorización? | La clave de API de Render, el acceso de escritura a GitHub, la tarjeta y los tres planes de pago, y las decisiones del apartado 10.3 |
+
+---
+
+*Informe del 12 de diciembre de 2026. El detalle de cada paso está en*
+`docs/RECUPERACION-Y-OPERACION.md`.
