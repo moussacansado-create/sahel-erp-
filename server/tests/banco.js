@@ -29,7 +29,26 @@
 // a nadie y se puede correr en cualquier orden.
 //
 // La carpeta se borra al terminar, para que no se acumulen.
-const CARPETA_PRUEBAS = process.env.PGLITE_TEST_DIR || `./.pgdata-test-${process.pid}`
+// La base de pruebas vive FUERA del repositorio, en la carpeta temporal del
+// sistema.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// PGlite guarda la base con LevelDB, y LevelDB usa el bloqueo de ficheros del
+// sistema para saber que nadie más la está tocando. En un NFS montado sin
+// bloqueo (nolock) ese mecanismo no funciona: la base se corrompe sin avisar y
+// las pruebas fallan una vez sí y otra no, con errores que no tienen nada que
+// ver con lo que se está probando.
+//
+// En un disco local no hay problema, y en la nube tampoco: los runners de CI
+// tienen disco local. Aquí se usa siempre la temporal del sistema, que es disco
+// local en todas partes.
+//
+// Y un directorio por proceso: cada prueba monta su base desde cero y no pisa a
+// nadie.
+//
+
+const CARPETA_PRUEBAS = process.env.PGLITE_TEST_DIR || path.join(os.tmpdir(), `sahel-prueba-${process.pid}`)
 process.env.PGLITE_DIR = CARPETA_PRUEBAS
 process.on('exit', () => {
   try { rmSync(CARPETA_PRUEBAS, { recursive: true, force: true }) } catch { /* da igual */ }
@@ -52,6 +71,8 @@ if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
 }
 
 import { rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 const { PGlite } = await import('@electric-sql/pglite')
 import { query, one, transaction, closeDb, getDb, exec } from '../src/db/client.js'
