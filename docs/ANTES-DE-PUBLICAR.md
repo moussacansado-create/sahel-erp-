@@ -158,6 +158,7 @@ están en el apartado 3.2.
 | Reinicio automático si la base no contesta | `healthCheckPath: /api/health` (la salud **mira la base**) y el watchdog de Render |
 | Aviso cuando algo falla | `infra/vigilancia.sh` + el webhook |
 | Comprobación de producción repetible | `infra/verificar-produccion.sh` (lee, comprueba y dice la verdad; con `RENDER_API_KEY` además reinicia el servicio y comprueba que los datos siguen ahí) |
+| Publicación completa en un comando | `infra/publicar.sh`: sube los commits a `main`, lee el estado real en Render, reanuda el servicio, crea `sahel-db` con disco, pone las variables, lanza el despliegue y verifica. Con `--simular` enseña lo que haría sin tocar nada |
 | Integración continua | `.github/workflows/pruebas.yml`, con dos trabajos: PostgreSQL real y PGlite |
 | Simulador de restauración semanal | `infra/drill-restauracion.sh` (ya ejecutado: 88 tablas, 652 filas) |
 | Instalador de base nueva | `server/src/db/cli-instalar.js` (82 migraciones, 88 tablas, 196 permisos, 8 roles). **Sale con código 0**, que es lo que necesita el `preDeployCommand` de Render |
@@ -181,8 +182,8 @@ Esto no bloquea nada y no se ha hecho porque necesita un ERP ya funcionando:
 
 | # | Qué | Dónde se usa | Por qué no puede ir por otro sitio |
 |---|---|---|---|
-| 1 | **Clave de API de Render** (`rnd_...`) | Panel → Settings → API Keys | Da acceso a leer el estado real del servicio y de la base, y a aplicar el blueprint y reiniciar. Es revocable cuando quieras |
-| 2 | **Acceso de escritura a GitHub** (un token con permiso de escritura sobre `moussacansado-create/sahel-erp-`, o el juego de llaves SSH) | Push a `main` | Sin esto los commits se quedan en local |
+| 1 | **Clave de API de Render** (`rnd_...`) | Panel → Settings → API Keys → Create API Key. Da acceso a leer el estado real del servicio y de la base, y a aplicar el blueprint y reiniciar. Es revocable cuando quieras. **Guárdala en el gestor de secretos** con `secret create --name=RENDER_API_KEY --value=...`, nunca en el chat |
+| 2 | **Acceso de escritura a GitHub** | GitHub → Settings → Developer settings → Personal access tokens → *Fine-grained*, con permiso **Contents: Read and write** sobre `moussacansado-create/sahel-erp-`. O las llaves SSH en `~/.ssh`. Guárdalo en el gestor de secretos con `secret create --name=GITHUB_TOKEN --value=...` |
 | 3 | **Tarjeta y aprobación del gasto** (≈ 14,52 $/mes) | Render | Es el gasto que has pedido que no se generase sin tu aprobación |
 | 4 | **`ADMIN_PASSWORD`** | Panel de Render → Environment | Contraseña del primer administrador. **No la mandes por el chat**: ponla tú en el panel |
 | 5 | **Credenciales del almacén externo** (`COPIA_S3_*`) | Panel de Render → Environment (tarea programada) | Credenciales con permiso de escritura y borrado **solo** en ese cubo |
