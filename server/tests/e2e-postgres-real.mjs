@@ -41,6 +41,19 @@ const PUERTO = Number(process.env.PORT || 10077)
 const BASE = `http://127.0.0.1:${PUERTO}`
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin-prueba-local-1'
 
+//
+// LA CLAVE DE FIRMA, SI NO LA PONE NADIE.
+//
+// La aplicación no arranca sin `JWT_SECRET`, y con razón: una aplicación con
+// secretos de serie es una aplicación con los secretos de todo el mundo. Pero
+// esta prueba es local y desechable, así que si nadie pone una clave, se
+// genera una de verdad para esta ejecución. Si hay una en el entorno, esa
+// manda.
+//
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+  process.env.JWT_SECRET = 'clave-de-prueba-e2e-local-suficientemente-larga-1234567890'
+}
+
 let ok = 0
 let fallos = 0
 

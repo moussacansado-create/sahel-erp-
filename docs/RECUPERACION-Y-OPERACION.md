@@ -205,9 +205,18 @@ node server/tests/e2e-postgres-real.mjs
 | Qué | Plan | Al mes | Para qué |
 |---|---|---|---|
 | Servicio web | `0.5c-512mb` | **7,00 $** | La aplicación |
-| PostgreSQL | `0.1c-256mb` | **6,00 $** | Los datos, con 5 GB de disco |
-| Copia diaria | `0.5c-512mb` | **7,00 $** | `pg_dump` diario y simulacro semanal |
-| | | **20,00 $** | |
+| PostgreSQL | `0.1c-256mb` | **6,00 $** | Los datos |
+| Disco de la base (5 GB × 0,30 $/GB) | `diskSizeGB: 5` | **1,50 $** | Los datos, con margen |
+| Copia diaria fuera de Render | `0.5c-512mb` | **~0,02 $** | `pg_dump` diario y simulacro semanal |
+| Almacén externo de las copias | R2, plan gratuito | **0,00 $** | Donde se mandan las copias |
+| | | **≈ 14,52 $** | |
+
+**POR QUÉ LA COPIA DIARIA CUESTA DOS CÉNTIMOS Y NO SIETE DÓLARES.**
+
+Render factura las tareas programadas **por minuto activo**, no por mes:
+`0,00016 $/minuto` en el plan de 0,5 CPU. El volcado diario tarda menos de un
+minuto, así que el mes cuesta céntimos. La estimación anterior, que contaba la
+tarea programada como un mes entero de cómputo, daba 20 $.
 
 Lo que **no** cuesta nada y ya viene dentro de los planes de pago:
 
@@ -216,9 +225,9 @@ Lo que **no** cuesta nada y ya viene dentro de los planes de pago:
 - **Instantáneas** de la base, con 30 días de vida.
 - **Bandancha**: 5 GB al mes.
 
-Y lo que se puede apagar si el presupuesto aprieta (los 7 $ de la copia diaria):
-las exportaciones lógicas de Render siguen estando, pero **no habría copia
-fuera de Render**. Es exactamente el punto que hay que tener claro: una copia
+Y lo que se puede apagar si el presupuesto aprieta (los dos céntimos de la
+copia diaria): las exportaciones lógicas de Render siguen estando, pero **no
+habría copia fuera de Render**. Es exactamente el punto que hay que tener claro: una copia
 en el mismo sitio que el original no es una copia, es un espejo.
 
 ---

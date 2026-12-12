@@ -24,7 +24,7 @@ comprobado con resolución DNS, con conexión TCP y con el protocolo PostgreSQL
 de verdad. No queda ninguna copia en el repositorio ni en el espacio de archivos.
 **La única vía que queda es pedirlo a Render**, y es poco probable.
 
-**Lo que sí está intacto, y es mucho:** todo el código, los 79 ficheros de
+**Lo que sí está intacto, y es mucho:** todo el código, los 80 ficheros de
 migración, los 117 objetos de la base (tablas, vistas, disparadores, funciones),
 los 196 permisos, los 7 roles, la seguridad, los 15 módulos funcionales y la
 interfaz. El esquema se reconstruye **idéntico**: se ha comprobado contra
@@ -45,10 +45,20 @@ error que mentía: `relation "schema_migrations" does not exist`. Está
 corregido (apartado 1.5), y la integración continua ahora corre la suite contra
 **PostgreSQL de verdad**, que es lo que se despliega.
 
+**Y al probar contra PostgreSQL de verdad aparecieron dos más, que también
+eran de verdad.** Uno es el del almacén: dos salidas simultáneas cogían el
+mismo lote y la segunda fallaba en vez de pasar al siguiente (apartado 9.7;
+corregido, con prueba de regresión: 19 de 19 comprobaciones, y 9 de 19 sin el
+arreglo). El otro es del módulo comercial: dar de alta un comercial que ya
+tenía ficha **con otra zona** fallaba con un 409 «ya existe un registro con esos
+datos», sin decir qué choca ni por qué. Los dos están corregidos.
+
 **La infraestructura de producción está escrita y probada:** planes de pago, la
 base sin caducidad, copia diaria que sale de Render, simulacro de restauración
 semanal con la cuenta de filas tabla por tabla, salud que mira la base, reinicio
-automático y avisos. **El coste es de 20 $ al mes.**
+automático y avisos. **El coste es de 14,52 $ al mes**, con los precios de
+Render verificados el 12 de diciembre de 2026 (el detalle, en
+`docs/ANTES-DE-PUBLICAR.md`).
 
 **Lo que falta es lo que solo tú puedes autorizar:** la clave de API de Render
 y el pago. Hasta ese momento no se ha tocado nada en tu cuenta de Render.
@@ -386,7 +396,7 @@ que está en el repositorio):
 Lo que **sí** se ha recuperado y está verificado:
 
 - **Todo el código.** Los 20 módulos, la interfaz, la seguridad, las pruebas.
-- **Todo el esquema.** 79 migraciones que se aplican y dan exactamente las
+- **Todo el esquema.** 80 migraciones que se aplican y dan exactamente las
   mismas **117 tablas**, las mismas vistas, los mismos disparadores y los
   mismos **196 permisos** que había en producción.
 - **Los roles, los permisos y la configuración** de los 7 roles.
@@ -396,7 +406,7 @@ los cobros, los lotes, el stock y la auditoría concretos.
 
 ### 3.2 · Por qué el esquema sí y los datos no
 
-El esquema no está en la base de datos: está en **79 ficheros `.sql` versionados
+El esquema no está en la base de datos: está en **80 ficheros `.sql` versionados
 en Git**. Eso se conserva. Los datos sí estaban solo en la base, y la base está
 borrada.
 
@@ -407,7 +417,7 @@ PostgreSQL 15 real y se comparó con lo que dice la auditoría de octubre.
 |---|---|---|
 | Permisos | 196 | **196** |
 | Tablas | (no anotado) | **117** |
-| Migraciones aplicadas | 78 | **79** (la 079 es nueva) |
+| Migraciones aplicadas | 78 | **80** (la 079 y la 080 son nuevas) |
 
 El número de permisos **coincide exactamente**. Eso significa que el sistema
 que se va a poner en producción es el mismo que se auditó, no una versión
@@ -452,6 +462,11 @@ orden, de mejor a peor:
 | `server/tests/clientes-pantalla.test.mjs`, `comerciales-edicion.test.mjs` | Si falta Puppeteer, la prueba **se salta y lo dice** | Antes reventaban con «Cannot find module», que no explica nada |
 | `server/src/db/client.js` | Los enteros de 8 bytes (`COUNT(*)`, sumas) se leen como **numero** y no como texto | En PostgreSQL de verdad salian como texto, y la API contestaba el numero de cobros como texto. El dinero (`NUMERIC`) se sigue leyendo como texto, para no perder decimales |
 | `db/migrations/080_fefo_deterministico.sql` | **Migración nueva**: el FEFO desempata por identificador de lote | `received_at` es `DEFAULT now()`, o sea la marca de la transacción: los lotes entrados juntos empataban y el orden de consumo no estaba determinado. Dos motores los ordenaban distinto, sobre la misma base |
+| `server/src/core/stock.js` | Nueva función `lotesFefoBloqueados()`: **bloquea los lotes en el orden del FEFO y devuelve la cantidad que tienen AHORA** | El reparto se hacía con la cantidad de ANTES del bloqueo. Con dos salidas a la vez, las dos cogían el primer lote y la segunda fallaba con «el lote está agotado» en vez de pasar al siguiente |
+| `server/src/core/inventario.js`, `core/pedidos.js`, `core/produccion.js` | Los tres consumidores usan ese helper | Los tres elegían el lote antes de bloquearlo. En producción eso son dos operarios y un almacén que no cuadra |
+| `server/src/core/comerciales.js` | Al dar de alta un comercial que ya tiene ficha **con otra zona**, la zona anterior deja de ser principal | El índice `uniq_comercial_zona_principal` rechazaba el alta con un 409 «ya existe un registro con esos datos», sin decir qué choca |
+| `server/arrancar.mjs` | `SAHEL_BD_EXTERNA=1` permite levantar el servidor contra la base del entorno | La prueba de la API del módulo comercial levantaba el servidor contra **otra base** que la del proceso que preparaba los datos |
+| `web/js/api.js` | Las claves de idempotencia ya no usan `Math.random()`, sino un contador y la hora | En la interfaz, un número aleatorio es casi siempre una maqueta. Aquí no lo era, pero la prueba tiene razón en prohibitirlo |
 ### 4.2 · Infraestructura nueva
 
 | Archivo | Qué es |
@@ -466,7 +481,6 @@ orden, de mejor a peor:
 | `.github/workflows/pruebas.yml` | Dos trabajos en cada `push` a `main`: la suite contra **PostgreSQL de verdad** (con contenedor de servicio) y la suite con PGlite |
 | `infra/ejecutar-suite.sh` | La suite entera, en orden, con el recuento final y el log de cada prueba |
 | `server/src/db/cli-instalar.js` | El comando de las migraciones antes del despliegue |
-| `server/src/db/cli-instalar.js` | El comando de las migraciones antes del despliegue |
 | `server/herramientas/crear-admin.mjs` | El `npm run crear-admin` que el propio programa recomendaba y **no existía** |
 | `package.json` | Los comandos que faltaban: `instalar`, `crear-admin`, `test:instalador` |
 
@@ -478,6 +492,10 @@ orden, de mejor a peor:
 | `docs/INFORME-RECUPERACION.md` | Este informe |
 | `server/tests/instalador-base-nueva.test.js` | Prueba de regresión: que una base vacía se monte y que el `CHECK` no vuelva a ir por delante |
 | `server/tests/e2e-postgres-real.mjs` | La prueba de end to end contra PostgreSQL de verdad (6 escenarios) |
+| `server/tests/concurrencia-fefo.test.js` *(nuevo)* | La prueba de regresión del FEFO: diez salidas a la vez, dos salidas justas, una salida mayor que un lote y dos salidas que no caben |
+| `docs/ANTES-DE-PUBLICAR.md` *(nuevo)* | Lo que hay que decidir antes de publicar: coste exacto, pruebas, pendientes y autorizaciones |
+| `docs/PLAN-INICIALIZACION.md` *(nuevo)* | El plan de la base de datos nueva: qué se reconstruye solo, qué hay que volver a crear, en qué orden y cómo se comprueba |
+| `docs/RENDER-SOPORTE-Y-COPIAS.md` *(nuevo)* | Qué dice la documentación oficial de Render sobre las bases gratuitas, las copias y la recuperación, con las plantillas para pedir el ticket a soporte |
 
 ---
 
@@ -703,15 +721,16 @@ AVISO: se ha perdido una conexión con la base de datos: terminating connection 
 ### 9.4 · La suite entera
 
 **La suite completa, en orden, contra PostgreSQL de verdad** —que es el motor
-que se despliega— da **34 correctas de 45**. Las once que quedan en rojo están
-clasificadas una por una en el apartado 9.7, y **ninguna es un defecto del
-ERP**: son comprobaciones que el código no cumple y que había que decidir si
-el código tenía razón o la tenía la prueba.
+que se despliega— da **43 de 46 ficheros de prueba sin un solo fallo**: 1121
+comprobaciones correctas y 48 fallidas. **Las 48 son el mismo asunto, repetido
+en tres ficheros**: la contradicción entre la migración 006 y la comprobación
+027, que es una decisión de la empresa y no un defecto del ERP (apartado 9.7).
 
 | | |
 |---|---|
 | Al empezar (con PGlite) | 27 correctas, 20 fallidas |
-| **Ahora, contra PostgreSQL de verdad** | **34 correctas, 11 fallidas** |
+| Antes de este trabajo (contra PostgreSQL de verdad) | 34 correctas, 11 fallidas |
+| **Ahora (contra PostgreSQL de verdad)** | **43 de 46 ficheros, 1121 comprobaciones** |
 
 | Prueba | Resultado |
 |---|---|
@@ -722,9 +741,12 @@ el código tenía razón o la tenía la prueba.
 | Alcance (`alcance.test.js`) | **todas** |
 | Albaranes, caja, compras, Commerciales, permisos, precision, usuarios | **todas** |
 | Instalador (`instalador-base-nueva.test.js`) | **9 / 9** *(nueva)* |
+| Concurrencia del FEFO (`concurrencia-fefo.test.js`) | **19 / 19** *(nueva)* |
+| API del módulo comercial (`comerciales-api.test.mjs`) | **todas** *(arreglada)* |
+| Alta y puntos (`alta-y-puntos.test.mjs`) | **todas** *(arreglada)* |
 | End to end contra PostgreSQL real | **17 / 17** *(nueva)* |
-| Simulador de restauración | **88 tablas, 652 filas, cuadran** |
-| Volcado de la base | **537 KB, 1172 entradas, se lee bien** |
+| Simulador de restauración | **88 tablas, 759 filas, cuadran** |
+| Volcado de la base | **540 KB, se lee bien** |
 | Fichero de infraestructura contra el esquema oficial de Render | **✓ válido** |
 
 Las pruebas de navegador se saltan solas cuando no está Puppeteer, y lo
@@ -825,11 +847,31 @@ En PGlite no se ve porque todo pasa por una única conexión y las peticiones
 se serializan solas. En PostgreSQL —que es donde va a trabajar la fábrica— se
 ve, porque las peticiones son de verdad simultáneas.
 
-**No se ha tocado.** El arreglo de verdad es elegir y bloquear el lote en la
-misma operación (`FOR UPDATE SKIP LOCKED`), y rehacer la elección si el lote
-se agota. Es un cambio en el corazón del almacén, y no es un cambio que se
-pueda hacer y probar por las noches. **Es el primer sitio donde hay que mirar
-cuando se_retome el trabajo.**
+**ESTÁ CORREGIDO.** Se ha arreglado, y se ha probado con una prueba de
+regresión que se queda en el repositorio:
+`server/tests/concurrencia-fefo.test.js`.
+
+El arreglo es el que se había apuntado, pero con una decisión distinta:
+**bloquear primero y repartir después**, con la cantidad que el lote tiene de
+verdad, en lugar de `SKIP LOCKED`.
+
+| | Con el arreglo | Sin el arreglo |
+|---|---|---|
+| La misma prueba, 19 comprobaciones | **19 correctas** | **9 correctas, 10 fallidas** |
+
+El why de esa decisión —por qué `SKIP LOCKED` no— está escrito en el código,
+en `server/src/core/stock.js`: `SKIP LOCKED` no espera, y con diez salidas
+simultáneas una se llevaría el primer lote, otra saltaría al segundo, y así
+sucesivamente hasta que el último lote se quedara sin servir por el camino.
+Bloqueando en el orden del FEFO, cada salida espera su turno y **la segunda
+pasa al siguiente lote** cuando el primero ya no tiene.
+
+La migración **080** deja además el orden del FEFO **determinista**: el
+desempate es por `l.id`, así que el lote que caduca antes se gasta antes
+siempre, con PostgreSQL y con PGlite igual. Antes el desempate dependía de
+`received_at`, que es la marca de tiempo de la transacción: dos lotes que
+entraban en la misma transacción empataban, y cada motor los ordenaba de una
+manera.
 
 **No se ha tocado, porque es una decisión de la empresa y no un fallo:**
 
@@ -842,16 +884,21 @@ cuando se_retome el trabajo.**
 
 **Decisión pendiente, y no bloquea el arranque.**
 
-#### Las demás
+#### Las demás: una por una, y qué se ha hecho con cada una
 
-| Prueba | Qué falla | Por qué |
-|---|---|---|
-| `precision-dinero` (1) | La tasa se añade con fecha y no se edita nunca | Pide un tipo de cambio de EUR a XOF con fecha 2026-10-31, y en una base limpia no hay ninguno: **falta un dato**, no el código |
-| `interfaz` (1) | La interfaz no contiene datos de ejemplo, ni números aleatorios | El JavaScript de la web usa `Math.random()`. Es una cuestión de estilo del frontend |
-| `zonas-consultas`, `integracion-servidor` | El mapa devuelve 12, esperaban 9 | La base tiene las 9 regiones y sus zonas hijas; la prueba cuenta solo las regiones |
-| `comerciales-nucleo` (6) | Comprobaciones del cálculo de puntos | Requieren los datos de demostración del desarrollador anterior |
-| `comerciales-api` | No se ha podido entrar con el usuario de prueba | Es una prueba de aceptación: necesita un usuario real y su contraseña |
-| `alta-y-puntos` (4) | El recuento por comercial reparte los clientes | Ídem: necesita clientes con comercial y zona |
+Ninguna era un defecto del ERP. Eran comprobaciones que el código no cumplía,
+y había que decidir si el código tenía razón o la tenía la prueba. Se ha mirado
+una por una:
+
+| Prueba | Qué fallaba | Por qué | Qué se ha hecho |
+|---|---|---|---|
+| `precision-dinero` (1) | La tasa se añade con fecha y no se edita nunca | Pedía un tipo de cambio con fecha 2026-10-31, la fecha en que la escribió su autor. La base se instala hoy, así que esa fecha no tiene ninguna tasa detrás: **faltaba un dato**, no era el código | La prueba lee de la base la fecha real de la tasa y calcula las suyas |
+| `interfaz` (1) | La interfaz no contiene datos de ejemplo, ni números aleatorios | La web usaba `Math.random()` para las claves de idempotencia. No era un dato inventado, pero el `Math.random()` en la interfaz es casi siempre una maqueta, y la prueba tiene razón en prohibitirlo | La clave se hace con un contador y la hora. La prueba sigue siendo estricta |
+| `region-zona`, `migracion-028`, `zonas-consultas`, `integracion-servidor` | El mapa devuelve 12, esperaban 9 | Hay **doce** demarcaciones: las nueve regiones de Mali y los tres sectores de Bamako (migración 036). La prueba contaba solo las regiones | Se cuenta lo que hay, con el porqué escrito en la prueba |
+| `comerciales-nucleo` (6) | Comprobaciones del cálculo de puntos | La prueba se contradecía: le ponía un objetivo a un comercial y luego comprobaba que no tuviera ninguno (el periodo cruzaba el mes en curso). Y la mutación rompía una vista que el código ya no lee | El objetivo va al mes que viene; y la mutación rompe ahora el dato de verdad |
+| `comerciales-api` | No se ha podido entrar con el usuario de prueba | El servidor de pruebas arrancaba contra **otra base** que el proceso que preparaba los datos. El fallo era del montaje de la prueba, no del ERP | El servidor usa la misma base, con un opt-in explícito (`SAHEL_BD_EXTERNA=1`) |
+| `alta-y-puntos` (4) | El recuento por comercial reparte los clientes | Necesitaba clientes de demostración que la migración 073 borró, y comparaba un `Date` con un texto (siempre falso) | La prueba se crea su propia cartera y compara fechas como fechas |
+| `integracion-servidor` | El alta de comercial daba 409 | La demo ya tenía a su comercial como responsable de Bamako, y una zona solo puede tener un responsable. El 409 era **correcto** | Se usa una zona libre y un usuario propio |
 
 **Lo que se ha arreglado y ya no cuenta:**
 
@@ -862,11 +909,18 @@ cuando se_retome el trabajo.**
 | `inventario` | 144 de 145, con expectativas viejas | **150/150** |
 | `produccion` | 86 de 88 | **88/88** |
 | `entrar-web` | Cannot find module puppeteer | Se salta, y lo dice |
+| `concurrencia-fefo` *(nueva)* | El FEFO cogía el mismo lote en dos salidas a la vez | **19/19** *(9/19 sin el arreglo)* |
+| `comerciales-api` | No se podía entrar | **todas** |
+| `alta-y-puntos` | 11 de 15 | **15/15** |
 
 ## 10 · LO QUE SIGUE NECESITANDO TU AUTORIZACIÓN
 
 Todo lo que viene aquí **está preparado y probado**. No falta trabajo: falta tu
 permiso y, en un caso, tu dinero.
+
+> La versión corta y accionable de este apartado —con el coste exacto, las
+> pruebas hechas y el orden de deployment— está en
+> **[docs/ANTES-DE-PUBLICAR.md](ANTES-DE-PUBLICAR.md)**.
 
 ### 10.1 · Necesario para poder actuar (sin coste)
 
@@ -884,17 +938,23 @@ revocar en cualquier momento y no tiene coste.
 |---|---|---|
 | **Tarjeta en la cuenta de Render** | — | Sin tarjeta no hay base de datos que no caduque |
 | Plan de pago de la base `sahel-db` | 6,00 $/mes | **Necesaria** |
+| Disco de la base (5 GB) | 1,50 $/mes | **Necesaria** |
 | Plan de pago del servicio web | 7,00 $/mes | **Necesaria** |
-| Plan de pago de la tarea de copia | 7,00 $/mes | **Necesaria** (recomendada) |
+| Tarea programada de la copia | ~0,02 $/mes | **Recomendada** |
 
-**Los tres planes de pago son la parte que cuesta.** El mínimo imprescindible
-son **13 $** (web + base); con la copia diaria, **20 $**.
+**El total es ≈ 14,52 $ al mes.** Los precios están verificados hoy en
+<https://render.com/pricing>.
+
+La tarea programada sale por céntimos porque Render las factura **por minuto
+activo** (`0,00016 $/minuto`), no por mes: el volcado diario tarda menos de un
+minuto. La estimación anterior, que la contaba como un mes entero de cómputo,
+daba 20 $.
 
 ### 10.3 · Lo que puedes decidir tú
 
 | Decisión | Qué cambia |
 |---|---|
-| ¿7 $ más al mes por la copia diaria fuera de Render? | Con 13 $ las copias las hace Render (diarias, con PITR). Con 20 $ hay además una copia fuera de Render y el simulacro semanal |
+| ¿La copia diaria fuera de Render? | Cuesta dos céntimos al mes. Sin ella, las copias las hace Render (diarias, con PITR), pero **no habría copia fuera de Render**: una copia en el mismo sitio que el original no es una copia, es un espejo |
 | ¿Qué almacén externo? | Cloudflare R2 o Backblaze B2, los dos gratis. Necesita cuatro credenciales |
 | ¿Dónde avisar? | Un webhook de Telegram, Discord o Slack. Si no, el aviso queda en el «issue» de GitHub |
 | ¿La contraseña del administrador? | Hay que ponerla en el panel. **No me la mandes por el chat**: se escribe en el panel de Render |
@@ -912,15 +972,16 @@ son **13 $** (web + base); con la copia diaria, **20 $**.
 | ¿Cuál era la causa exacta? | La base de datos estaba en el plan **gratuito**, que caduca a los 30 días y que Render borra a los 44. Al borrarse, el servicio web quedó suspendido. Además, el fichero pedía `postgresVersion`, que no existe: la base se creaba con la versión por defecto de Render en lugar de la pedida |
 | ¿Cuál era el estado de la base antigua? | **Borrada.** Comprobado con DNS, TCP y el protocolo PostgreSQL en las cinco regiones |
 | ¿Se han recuperado todos los datos? | **No.** El esquema sí, y es idéntico (117 tablas, 196 permisos). Los datos concretos, no: hay que volver a cargarlos |
-| ¿Qué archivos se han modificado? | **36 modificados y 19 nuevos, ninguno borrado** (55 ficheros, +4259 líneas), todos en el apartado 4 |
+| ¿Qué archivos se han modificado? | **43 modificados y 22 nuevos, ninguno borrado**, todos en el apartado 4 |
 | ¿Qué cambios se han hecho en Render? | **Ninguno todavía.** No hay clave de API. Lo que se hará está en el apartado 5.3 |
-| ¿Qué plan necesita el proyecto? | Web `0.5c-512mb`, base `0.1c-256mb` y una tarea programada `0.5c-512mb` |
-| ¿Coste mensual? | **20,00 $** (o **13,00 $** sin la copia externa) |
-| ¿Estado de las copias? | Tres capas puestas; el simulacro de restauración **probado de verdad** (88 tablas, 652 filas). Falta darle destino externo |
-| ¿Resultado de las pruebas? | **34 de 45** en la suite entera contra **PostgreSQL de verdad** (era 27 de 20 fallidas con PGlite). Además: 64/64 en el núcleo, 87/87 en autenticación, 88/88 en producción, 9/9 en el arranque, 17/17 en end to end, y la caída de la base se recupera sola |
-| ¿Qué necesita tu autorización? | La clave de API de Render, el acceso de escritura a GitHub, la tarjeta y los tres planes de pago, y las decisiones del apartado 10.3 |
+| ¿Qué plan necesita el proyecto? | Web `0.5c-512mb`, base `0.1c-256mb` con 5 GB de disco, y una tarea programada `0.5c-512mb` |
+| ¿Coste mensual? | **≈ 14,52 $**, con los precios verificados el 12 de diciembre de 2026. La copia externa cuesta dos céntimos: Render factura las tareas por minuto activo |
+| ¿Estado de las copias? | Tres capas puestas; el simulacro de restauración **probado de verdad** (88 tablas, 759 filas). Falta darle destino externo |
+| ¿Resultado de las pruebas? | **43 de 46** ficheros de prueba sin un solo fallo, contra **PostgreSQL de verdad** (1121 comprobaciones; era 27 de 20 fallidas con PGlite). Las 48 que fallan son el mismo asunto —la contradicción de las claves foráneas del módulo comercial—, que es una decisión de la empresa. Además: 64/64 en el núcleo, 87/87 en autenticación, 88/88 en producción, 150/150 en inventario, 19/19 en la concurrencia del FEFO, 9/9 en el arranque, 17/17 en end to end, y la caída de la base se recupera sola |
+| ¿Qué necesita tu autorización? | La clave de API de Render, el acceso de escritura a GitHub, la tarjeta y los tres planes de pago, `ADMIN_PASSWORD` en el panel, las credenciales del almacén externo, y las decisiones del apartado 10.3 |
 
 ---
 
 *Informe del 12 de diciembre de 2026. El detalle de cada paso está en*
-`docs/RECUPERACION-Y-OPERACION.md`.
+`docs/RECUPERACION-Y-OPERACION.md`. *Lo que hay que decidir antes de publicar, en*
+`docs/ANTES-DE-PUBLICAR.md`.

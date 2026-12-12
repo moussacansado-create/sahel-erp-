@@ -22,6 +22,15 @@ Mali. Construida desde cero, separada por completo de la aplicación anterior.
 - **[docs/INFORME-RECUPERACION.md](docs/INFORME-RECUPERACION.md)** — el informe
   de la recuperación de diciembre de 2026: qué pasó, qué se ha recuperado y
   qué falta.
+- **[docs/ANTES-DE-PUBLICAR.md](docs/ANTES-DE-PUBLICAR.md)** — **lo que hay que
+  decidir antes de publicar**: el coste exacto, las pruebas que se han hecho, lo
+  que queda pendiente y las autorizaciones que hacen falta.
+- **[docs/PLAN-INICIALIZACION.md](docs/PLAN-INICIALIZACION.md)** — el plan de la base
+  de datos nueva: qué se reconstruye solo, qué hay que volver a crear, en qué
+  orden y cómo se comprueba.
+- **[docs/RENDER-SOPORTE-Y-COPIAS.md](docs/RENDER-SOPORTE-Y-COPIAS.md)** — qué dice
+  la documentación oficial de Render sobre las bases gratuitas, las copias y la
+  recuperación, con los enlaces y las plantillas para pedir el ticket a soporte.
 
 ## Estructura
 
