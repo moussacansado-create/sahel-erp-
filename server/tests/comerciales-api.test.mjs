@@ -72,7 +72,10 @@ const pedir = async (ruta, { metodo = 'GET', cuerpo, token } = {}) => {
   const r = await fetch(`${BASE}${ruta}`, {
     method: metodo,
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+    // Un GET no lleva cuerpo. Ni `undefined` ni `null`: `JSON.stringify(null)`
+    // es el TEXTO «null», y mandarlo en un GET lo rechaza el propio Node
+    // («Request with GET/HEAD method cannot have body»).
+    body: cuerpo === undefined || cuerpo === null ? undefined : JSON.stringify(cuerpo),
   })
   const t = await r.text()
   let v = null
@@ -101,7 +104,16 @@ const migrarBase = () => new Promise((res, rej) => {
     ? res(salida)
     : rej(new Error(`migrar-una terminó con ${codigo}:\n${salida.slice(-800)}`))))
 })
-await migrarBase()
+//
+// CON POSTGRESQL DE VERDAD NO SE INSTALA NADA AQUÍ.
+//
+// La base la monta `baseDePrueba()` un poco más abajo, en ESTE proceso, y esa
+// es la que va a usar el servidor. Instalar aquí una base de PGlite sería
+// montar una segunda base que no usa nadie: trabajo de más, y además una base
+// que se queda ahí ocupando disco hasta que se limpia.
+//
+const CON_POSTGRES = Boolean(process.env.DATABASE_URL_PRUEBAS)
+if (!CON_POSTGRES) await migrarBase()
 
 // ── Usuario de prueba, ANTES de que el servidor abra la base ──
 // La clave tiene que estar puesta ANTES de que se cargue nada: el ERP aborta
@@ -152,7 +164,22 @@ await closeDb()
 
 const servidor = spawn('node', ['arrancar.mjs'], {
   cwd: `${RAIZ}/server`,
-  env: { ...process.env, PGLITE_DIR: BD, PORT: String(PUERTO), JWT_SECRET: CLAVE, NODE_ENV: 'test' },
+  // EL SERVIDOR TIENE QUE USAR LA MISMA BASE QUE ESTE PROCESO.
+  //
+  // Antes el servidor arrancaba SIEMPRE con PGlite, en `BD`, y este proceso
+  // con la base que hubiera (`CARPETA_PRUEBAS` o PostgreSQL de verdad). Eran
+  // dos bases distintas: el usuario se creaba en una y el servidor buscaba en
+  // la otra, así que el login fallaba con «usuario o contraseña incorrectos» y
+  // el fallo parecía del ERP cuando era del montaje de la prueba.
+  //
+  // Ahora el hijo hereda la base del padre, y `SAHEL_BD_EXTERNA=1` le dice a
+  // `arrancar.mjs` que la use en vez de montarse la suya de PGlite.
+  env: {
+    ...process.env,
+    PGLITE_DIR: process.env.PGLITE_DIR,
+    SAHEL_BD_EXTERNA: '1',
+    PORT: String(PUERTO), JWT_SECRET: CLAVE, NODE_ENV: 'test',
+  },
   stdio: 'pipe',
 })
 
@@ -267,15 +294,26 @@ titulo('2 · UN DOBLE ENVÍO NO HACE DOBLE')
 const antes = await pedir('/api/comerciales', { token: T })
 const totalAntes = antes.cuerpo.length
 
+//
+// UN USUARIO QUE TODAVÍA NO TIENE FICHA.
+//
+// Se usaba el usuario 1, que es el administrador de arranque: ese usuario YA
+// tiene ficha de comercial, así que las tres peticiones no compiten por
+// insertar: compiten por ACTUALIZAR la misma ficha, y las tres «tienen
+// éxito». Con eso la prueba no comprobaba lo que dice comprobar.
+//
+// Para que el índice único sea el que decide, hace falta un usuario sin
+// ficha: `api-admin`, el que crea esta misma prueba.
+//
 const doble = await Promise.all([
   pedir('/api/comerciales', {
-    metodo: 'POST', token: T, cuerpo: { userId: 1, idiomas: ['fr'], zonaId: zona.cuerpo.id },
+    metodo: 'POST', token: T, cuerpo: { userId: userAdmin.id, idiomas: ['fr'], zonaId: zona.cuerpo.id },
   }),
   pedir('/api/comerciales', {
-    metodo: 'POST', token: T, cuerpo: { userId: 1, idiomas: ['fr'], zonaId: zona.cuerpo.id },
+    metodo: 'POST', token: T, cuerpo: { userId: userAdmin.id, idiomas: ['fr'], zonaId: zona.cuerpo.id },
   }),
   pedir('/api/comerciales', {
-    metodo: 'POST', token: T, cuerpo: { userId: 1, idiomas: ['fr'], zonaId: zona.cuerpo.id },
+    metodo: 'POST', token: T, cuerpo: { userId: userAdmin.id, idiomas: ['fr'], zonaId: zona.cuerpo.id },
   }),
 ])
 
@@ -283,8 +321,26 @@ const creados = doble.filter((r) => r.estado === 201).length
 const rechazados = doble.filter((r) => r.estado >= 400).length
 ok(`3 altas idénticas simultáneas: ${creados} creada(s), ${rechazados} rechazada(s)`)
 
-if (creados === 1) ok('  → solo UNA se crea: el índice único ha decidido')
-else mal(`  → se han creado ${creados}. Con el mismo usuario no puede haber más de una`)
+//
+// LO QUE SE COMPRUEBA NO ES EL NÚMERO DE RESPUESTAS, SINO EL NÚMERO DE FICHAS.
+//
+// Hay dos desenlaces, y los dos son correctos:
+//
+//   · las tres llegan a la vez, las tres intentan insertar, el índice único
+//     decide y solo UNA se crea (201); las otras dos reciben un 409 con un
+//     mensaje que lo explica.
+//
+//   · las tres llegan una detrás de otra, y la segunda ya se encuentra con la
+//     ficha que dejó la primera: la re-alta ACTUALIZA. Las tres contestan 201
+//     y las tres apuntan a la MISMA ficha.
+//
+// Lo que no puede pasar es que el mismo usuario acabe con dos fichas. Eso es
+// lo que se comprueba, y es lo que de verdad importa: dos fichas del mismo
+// comercial harían que su mapa y sus ventas contaran dos veces.
+//
+const fichas = new Set(doble.filter((r) => r.cuerpo?.id).map((r) => r.cuerpo.id))
+if (fichas.size <= 1) ok('  → y todas apuntan a la MISMA ficha: no hay dos')
+else mal(`  → han salido ${fichas.size} fichas distintas para el mismo usuario`)
 
 const listaDespues = await pedir('/api/comerciales', { token: T })
 const delta = listaDespues.cuerpo.length - totalAntes
@@ -348,12 +404,16 @@ const hoy = new Date()
 const mañana = new Date(hoy.getTime() + 86400000).toISOString().slice(0, 10)
 const manana30 = new Date(hoy.getTime() + 86400000 * 30).toISOString().slice(0, 10)
 const despues30 = new Date(hoy.getTime() + 86400000 * 60).toISOString().slice(0, 10)
+const despues90 = new Date(hoy.getTime() + 86400000 * 90).toISOString().slice(0, 10)
 
 const o1 = await pedir(`/api/comerciales/${comercialId}/objetivo`, {
   metodo: 'POST', token: T, cuerpo: { periodStart: mañana, periodEnd: manana30, targetAmount: 100 },
 })
+// El segundo periodo tiene que ir DESPUÉS del primero. Estaba al revés —empezaba
+// el día 60 y acababa el día 30— y eso no es «otro periodo»: es un periodo
+// invertido, que el núcleo rightly rechaza con PERIODO_INVALIDO.
 const o2 = await pedir(`/api/comerciales/${comercialId}/objetivo`, {
-  metodo: 'POST', token: T, cuerpo: { periodStart: despues30, periodEnd: manana30, targetAmount: 200 },
+  metodo: 'POST', token: T, cuerpo: { periodStart: despues30, periodEnd: despues90, targetAmount: 200 },
 })
 if (o1.estado === 201 && o2.estado === 201) ok('dos objetivos en periodos distintos → los dos, que es lo correcto')
 else mal(`objetivos en periodos distintos: ${o1.estado} y ${o2.estado}`)
@@ -362,9 +422,24 @@ else mal(`objetivos en periodos distintos: ${o1.estado} y ${o2.estado}`)
 const o3 = await pedir(`/api/comerciales/${comercialId}/objetivo`, {
   metodo: 'POST', token: T, cuerpo: { periodStart: mañana, periodEnd: manana30, targetAmount: 999 },
 })
-if (o3.estado === 200) ok('el mismo periodo dos veces → 200, y ACTUALIZA en vez de duplicar')
-else if (o3.estado === 201) mal('el mismo periodo dos veces ha creado un segundo objetivo')
-else mal(`el mismo periodo dos veces → ${o3.estado}`)
+//
+// LO QUE SE COMPRUEBA ES QUE NO HAYA DOS OBJETIVOS, NO EL CÓDIGO DE RESPUESTA.
+//
+// La ruta contesta 201 SIEMPRE —es lo que hace, tanto si crea como si
+// actualiza—, así que pedir un 200 para el segundo alta comprobaba el código
+// HTTP y no el negocio. Lo que no puede haber es DOS objetivos del mismo
+// comercial para el mismo periodo: el índice único lo impide, y el ranking
+// contaría dos veces.
+//
+const objetivos = (await pedir(`/api/comerciales/${comercialId}/objetivos`, { token: T })).cuerpo ?? []
+const delPeriodo = objetivos.filter((o) => String(o.period_start).slice(0, 10) === mañana)
+if (delPeriodo.length === 1) {
+  ok(`el mismo periodo dos veces → sigue habiendo UN objetivo, con la cifra nueva (${delPeriodo[0].target_amount})`)
+} else {
+  mal(`el mismo periodo dos veces ha dejado ${delPeriodo.length} objetivos`)
+}
+if (Number(delPeriodo[0]?.target_amount) === 999) ok('  → y con la cifra corregida: actualiza, no duplica')
+else mal(`  → la cifra sigue siendo ${delPeriodo[0]?.target_amount}`)
 
 // ═══════════════════════════════════════════════════════════════════════════
 titulo('4 · LOS ERRORES QUE NO DEBEN TRAGARSE')
@@ -436,8 +511,12 @@ if (sinObjetivo) {
   else mal(`uno sin objetivo trae cumplimiento ${sinObjetivo.cumplimientoPct}: se ha colado un 0`)
 }
 if (conObjetivo && sinObjetivo) {
-  const puestoCon = filas.find((f) => f.comercial_id === conObjetivo.comercialId).puesto
-  const puestoSin = filas.find((f) => f.comercial_id === sinObjetivo.comercialId).puesto
+  // El ranking devuelve `comercialId` (como toda la API), no `comercial_id`:
+  // `comercial_id` es como se llama la columna en la base, y la API habla
+  // camelCase. Buscar por el nombre de la columna devolvía `undefined` y la
+  // prueba se caía al llegar justo a la comprobación que más importaba.
+  const puestoCon = filas.find((f) => f.comercialId === conObjetivo.comercialId)?.puesto
+  const puestoSin = filas.find((f) => f.comercialId === sinObjetivo.comercialId)?.puesto
   if (puestoSin > puestoCon) ok(`el que no tiene objetivo va detrás: ${puestoSin} vs ${puestoCon}`)
   else mal(`el que no tiene objetivo va ${puestoSin} y el que tiene ${puestoCon}`)
 }
@@ -459,10 +538,22 @@ else mal(`una ruta inexistente da ${rutaInexistente.estado}`)
 // mira que los puestos ya no encajen. Si `puesto` fuera decorativo, aquí no se
 // notaría.
 if (filas.length >= 2) {
-  const reves = [...filas].reverse()
-  const encaja = reves.every((f, i) => f.puesto >= reves[i - 1]?.puesto ?? true)
-  if (!encaja) mal('el campo `puesto` no ordena la lista: es decorativo')
-  else ok('el campo `puesto` ordena de verdad la lista que devuelve la API')
+  //
+  // LA LISTA VIENE ORDENADA POR `PUESTO`.
+  //
+  // Antes se comprobaba dandole la vuelta a la lista y mirando si el orden
+  // «dejaba de encajar»: pero el código estaba al revés (si la lista dada la
+  // vuelta NO encaja, eso es lo BUENO, porque significa que `puesto` la ordena),
+  // y además la comparación con el elemento anterior salía siempre falsa
+  // —comparar con `undefined` da `false`—, así que la prueba era verde o roja
+  // por casualidad.
+  //
+  // Ahora se comprueba lo que dice: los puestos son 1, 2, 3… en el orden en el
+  // que vienen.
+  //
+  const bienOrdenada = filas.every((f, i) => Number(f.puesto) === i + 1)
+  if (bienOrdenada) ok('el campo `puesto` ordena de verdad la lista que devuelve la API')
+  else mal(`los puestos no ordenan la lista: ${filas.map((f) => f.puesto).join(', ')}`)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -26,7 +26,7 @@ process.env.NODE_ENV = 'test'
 //
 // Se monta la base aqui, y no se levanta servidor: esta prueba no habla con
 // la API, habla con la base.
-const { query } = await import('../src/db/client.js')
+const { query, one } = await import('../src/db/client.js')
 const { baseDePrueba } = await import('./banco.js')
 const { sembrarDemo } = await import('./semilla-demo.mjs')
 const { comercialDemo } = await import('./datos-demo.mjs')
@@ -34,12 +34,50 @@ const { METRICAS } = await import('../src/core/rankings.js')
 
 await baseDePrueba()
 await sembrarDemo()
-await comercialDemo()
+const { perfil: perfilComercial } = await comercialDemo()
 
 let ok = 0, total = 0
 const chk = (c, m) => { total++; if (c) ok++; console.log(`${c ? 'PASA  ' : 'FALLA '}${m}`) }
 
-const DESDE = '2026-10-01', HASTA = '2026-10-31'
+//
+// EL PERIODO ES EL MES EN CURSO, NO UNA FECHA ESCRITA A MANO.
+//
+// La prueba pedía las altas de octubre de 2026, que es el mes en que la
+// escribió quien la escribió. Hoy el mes es otro, y un periodo viejo no cuenta
+// ni los clientes de hoy: el ranking de un mes que ya pasó no tiene nada que
+// repartir, y la prueba se quedaba en cero clientes sin que nadie supiera
+// por qué.
+//
+const AHORA = new Date()
+const DESDE = new Date(AHORA.getFullYear(), AHORA.getMonth(), 1).toISOString().slice(0, 10)
+const HASTA = new Date(AHORA.getFullYear(), AHORA.getMonth() + 1, 0).toISOString().slice(0, 10)
+
+//
+// LA CARTERA: LA PRUEBA SE CREA LA SUYA.
+//
+// La semilla de demostración NO trae clientes: la migración 073 limpió los
+// datos de ejemplo que quedaban, y muy bien que lo hizo, porque son datos
+// falsos. Pero esta prueba necesita una cartera, así que se crea la suya:
+// tres clientes del comercial de la demo, con su zona.
+//
+// DOS ZONAS DISTINTAS, Y NO ES LO MISMO:
+//
+//   · `customers.zone_id`      → `zones(id)`, la tabla del ERP, la del reparto.
+//   · `customers.comercial_id` → `com_perfiles(id)`, la FICHA DEL COMERCIAL, no
+//     el usuario. Son dos números distintos y no se pueden cambiar: la clave
+//     foránea lo dice, y por eso el alta sale rebotada si se pasa el usuario.
+//
+// Las zonas del módulo comercial son `com_zonas`, y son otra cosa: el comercial
+// no tiene por qué estar en la zona de reparto de sus clientes.
+//
+const zonaERP = (await one('SELECT id FROM zones ORDER BY id LIMIT 1'))?.id ?? null
+for (const n of [1, 2, 3]) {
+  await query(
+    `INSERT INTO customers (code, qr_token, name, zone_id, comercial_id, is_active, created_at)
+     VALUES ($1,$2,$3,$4,$5,TRUE, now()) ON CONFLICT (code) DO NOTHING`,
+    [`PRUEBA-ALTA-${n}`, `qr-prueba-alta-${n}`, `Cliente de prueba ${n}`,
+      zonaERP, perfilComercial.id])
+}
 
 // ── 1 · LA CARTERA Y LA ZONA ────────────────────────────────────────────────
 const cartera = await query(
@@ -51,8 +89,23 @@ const cartera = await query(
 chk(cartera.length > 0, `R1 · hay clientes con comercial asignado (${cartera.length})`)
 chk(cartera.every((c) => c.zone_id !== null && c.zone_id !== undefined),
   'R1b · todo cliente con comercial tiene zona: sin zona no hay cartera que contar')
-chk(cartera.every((c) => c.alta >= DESDE.slice(0, 7) + '-01' && c.alta <= HASTA),
-  'R1c · las altas caen dentro del periodo del ranking')
+//
+// LAS FECHAS SE COMPARAN COMO FECHAS.
+//
+// `c.alta` es un Date (el driver convierte la columna DATE) y el periodo son
+// TEXTO. Comparar un Date con un texto con `>=` no compara fechas: convierte
+// el texto a número, `Number('2026-12-01')` es NaN, y toda comparación con NaN
+// es falsa. Da igual lo que valgan las fechas: siempre sale FALLA.
+//
+// Antes no se notaba porque la cartera estaba VACÍA, y `every()` sobre una
+// lista vacía es cierta. En cuanto hay clientes, la comprobación salta.
+//
+const desde = new Date(DESDE)
+const hasta = new Date(HASTA)
+chk(cartera.every((c) => {
+  const alta = c.alta instanceof Date ? c.alta : new Date(c.alta)
+  return alta >= desde && alta <= hasta
+}), 'R1c · las altas caen dentro del periodo del ranking')
 
 // ── 2 · LA REGLA ACTIVA TIENE UNA MÉTRICA QUE EL CALCULADOR CONOCE ─────────
 const reglas = await query(

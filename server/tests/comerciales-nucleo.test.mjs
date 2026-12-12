@@ -224,6 +224,20 @@ const primero = new Date(hoy.getFullYear(), hoy.getMonth(), 1).toISOString().sli
 const fin = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0).toISOString().slice(0, 10)
 const mañana = new Date(hoy.getTime() + 86400000).toISOString().slice(0, 10)
 const mañanaFin = new Date(hoy.getTime() + 86400000 * 30).toISOString().slice(0, 10)
+//
+// EL MES QUE VIENE, ENTERO.
+//
+// El objetivo de A tiene que estar FUERA del mes en curso. Si no, el ranking
+// —que busca el objetivo que SOLAPA con el mes— lo encuentra, y A deja de ser
+// «el comercial sin objetivo» que el ranking tiene que comprobar.
+//
+// Antes el objetivo se ponía de mañana a 30 días, y ese periodo CRUZA
+// el mes en curso: empezaba el 13 y el mes acaba el 31. El resultado era que la
+// prueba se contradecía a sí misma: primero le ponía un objetivo a A y luego
+// comprobaba que A no tuviera ninguno.
+//
+const proximoIni = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 1).toISOString().slice(0, 10)
+const proximoFin = new Date(hoy.getFullYear(), hoy.getMonth() + 2, 0).toISOString().slice(0, 10)
 
 for (const [nombre, datos, codigo] of [
   ['vacío', { periodStart: mañana, periodEnd: mañanaFin }, 'OBJETIVO_VACIO'],
@@ -240,7 +254,7 @@ for (const [nombre, datos, codigo] of [
 }
 
 const objetivo = await C.ponerObjetivo({
-  comercialId: comA.id, periodStart: mañana, periodEnd: mañanaFin,
+  comercialId: comA.id, periodStart: proximoIni, periodEnd: proximoFin,
   targetAmount: 100000, targetVisits: 5, usuarioId: ADM,
 })
 ok(`objetivo puesto: id ${objetivo.id}, ${objetivo.target_amount}`)
@@ -320,6 +334,10 @@ const rk = await C.ranking()
 ok(`el ranking devuelve ${rk.comerciales.length} comerciales`)
 
 // La regla del usuario, comprobada con datos de verdad.
+//
+// A NO tiene objetivo EN ESTE MES: el suyo empieza el mes que viene, así que
+// no solapa con el mes en curso y el ranking no lo ve. Ese es justo el caso
+// que hay que comprobar: un comercial sin nota NO puede salir con un cero.
 const sinObj = rk.comerciales.find((c) => c.comercialId === comA.id)
 if (sinObj) {
   ok(`A (sin objetivo de este mes) tiene tieneObjetivo = ${sinObj.tieneObjetivo}`)
@@ -367,8 +385,20 @@ if (filaC) {
   if (esperado) ok('  → y cuadra con su propia operación: importe ÷ objetivo')
   else mal(`  → ${filaC.importe} ÷ ${OBJETIVO_C} no da ${filaC.cumplimientoPct}`)
 
-  if (filaC.cumplimientoTexto === '0 %') ok('  → y en pantalla sale «0 %», no «—»')
-  else mal(`  → el texto sale «${filaC.cumplimientoTexto}»`)
+  //
+  // LO QUE SE COMPRUEBA ES QUE SEA UN NÚMERO, NO EL GUION.
+  //
+  // El texto exacto ('0 %', '0.0%') es cosa de la presentación, y lo escribe el
+  // núcleo con un decimal. Lo que NO puede pasar es que un comercial con
+  // objetivo y cero ventas salga igual que uno sin objetivo: el primero tiene
+  // un cero, el segundo no tiene nota.
+  //
+  const textoC = String(filaC.cumplimientoTexto ?? '')
+  if (textoC !== '—' && /^[\d.,]+\s*%/.test(textoC)) {
+    ok(`  → y en pantalla sale «${textoC}», que es un número, no el guion`)
+  } else {
+    mal(`  → el texto sale «${textoC}»`)
+  }
 }
 
 // Y el que no tiene objetivo va detrás.
@@ -490,19 +520,36 @@ const detectadoValor = await conError(() => confirmarGuardado('com_perfiles', co
 if (detectadoValor) ok('una fila con el valor equivocado se detecta, no solo su existencia')
 else mal('confirmarGuardado() solo mira que exista; no comprueba el contenido')
 
-// ─── Mutación 4 · ¿el ranking seguiría ordenando bien sin la regla? ────
-// Se borra la columna que ordena por `tiene_objetivo` y se mira si la
-// comprobación del puesto se entera.
-const rkSinColumna = await conError(async () => {
-  await query('ALTER TABLE com_ranking RENAME TO com_ranking_apartado')
-  await query('CREATE VIEW com_ranking AS SELECT comercial_id FROM com_ranking_apartado')
-  try { return await C.ranking() } finally {
-    await query('DROP VIEW IF EXISTS com_ranking')
-    await query('ALTER TABLE com_ranking_apartado RENAME TO com_ranking')
-  }
-})
-if (rkSinColumna) ok('si el ranking pierde `tiene_objetivo`, la función peta — y eso se ve')
-else mal('el ranking funciona igual sin la columna que lo ordena: la regla no está atada a nada')
+// ─── Mutación 4 · ¿el ranking está atado al objetivo? ────────────────────
+//
+// ANTES ROMPÍA LA VISTA `com_ranking`, Y ESO YA NO PROBABA NADA.
+//
+// El ranking se CALCULA en el núcleo, contra `com_hechos()` y `com_objetivos`.
+// La vista `com_ranking` es una FOTO que quedó sin usar (está escrito en el
+// núcleo por qué). Romper la foto no rompía el ranking, así que la prueba
+// «pasaba» sin comprobar nada: el peor tipo de prueba, la que verde por
+// accidento.
+//
+// Ahora se rompe el DATO, que es lo que el ranking sí lee: se le da a A un
+// objetivo que cubre el mes en curso, y el ranking TIENE que enterarse. Si no
+// se entera, es que no está mirando los objetivos, y la regla del puesto no
+// está atada a nada.
+//
+// Se mete con SQL y no con `ponerObjetivo()` porque ese propósito, con razón,
+// no deja poner un objetivo para un periodo que ya ha empezado: A lo necesita
+// para «este mes», y en este mes ya estamos.
+await query(
+  `INSERT INTO com_objetivos (comercial_id, period_start, period_end, target_amount)
+   VALUES ($1,$2::date,$3::date,1)`, [comA.id, primero, fin])
+const rk3 = await C.ranking()
+const filaA3 = rk3.comerciales.find((c) => c.comercialId === comA.id)
+if (filaA3 && filaA3.tieneObjetivo === true && Number(filaA3.objetivo) === 1
+    && Number(filaA3.cumplimientoPct) === 0) {
+  ok('el ranking se entera del objetivo nuevo: A ya tiene nota, y suya')
+} else {
+  mal(`el ranking no se ha enterado del objetivo de A (tieneObjetivo ${filaA3?.tieneObjetivo},`
+    + ` objetivo ${filaA3?.objetivo}, cumplimiento ${filaA3?.cumplimientoPct})`)
+}
 
 // ─── Mutación 5 · ¿el aislamiento aguanta una escritura fuera? ─────────
 // Se comprueba que existe el índice único de objetivos: meter dos del mismo
@@ -510,7 +557,7 @@ else mal('el ranking funciona igual sin la columna que lo ordena: la regla no es
 const duplicado = await conError(() => query(
   `INSERT INTO com_objetivos (comercial_id, period_start, period_end, target_amount)
    VALUES ($1,$2::date,$3::date,1)`,
-  [comA.id, mañana, mañanaFin],
+  [comA.id, proximoIni, proximoFin],
 ))
 if (duplicado) ok('el ERP y el módulo seeded bien: dos objetivos del mismo periodo no caben')
 else mal('se pueden meter dos objetivos para el mismo comercial y periodo')

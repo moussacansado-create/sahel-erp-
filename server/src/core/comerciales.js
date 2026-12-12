@@ -366,6 +366,27 @@ export async function altaComercial({ userId, idiomas = [], zonaId = null, hired
     // preguntas, y guardar solo una dejaba la otra sin respuesta.
     //
     if (zonaId) {
+      //
+      // UN COMERCIAL, UNA ZONA PRINCIPAL. Y LA ANTERIOR DEJA DE SERLA.
+      //
+      // La tabla de asignaciones tiene un índice único parcial: un comercial no
+      // puede tener DOS filas con `es_principal`. Si al comercial ya le había
+      // otra zona principal y se le da de alta con otra, el INSERT de abajo
+      // choca con ese índice y la API contesta 409 «ya existe un registro con
+      // esos datos» —que no dice nada de qué choca ni por qué.
+      //
+      // Lo que se hace es lo mismo que hace una persona: cuando el comercial
+      // cambia de zona principal, la anterior deja de ser principal. Se marca
+      // la fila anterior como NO principal, y luego se escribe la nueva. Las
+      // dos cosas, en este orden y dentro de la misma transacción: o las dos
+      // salen, o no sale ninguna.
+      //
+      await tx.query(
+        `UPDATE com_comercial_zonas SET es_principal = FALSE
+          WHERE comercial_id = $1 AND es_principal
+            AND NOT (zona_id = $2 AND desde = CURRENT_DATE)`,
+        [ficha.id, zonaId],
+      )
       await tx.query(
         `INSERT INTO com_comercial_zonas (comercial_id, zona_id, es_principal, porcentaje, desde)
          VALUES ($1, $2, TRUE, 100, CURRENT_DATE)

@@ -122,8 +122,16 @@ titulo('1 · LAS NUEVE REGIONES PARA EL MAPA')
 
 const mapa = await Z.listarZonasMapa({ periodo: 'MES' })
 
-if (mapa.zonas.length === 9) ok(`el mapa devuelve ${mapa.zonas.length} zonas`)
-else mal(`el mapa devuelve ${mapa.zonas.length}, esperaban 9`)
+//
+// DOCE: LAS NUEVE REGIONES DE MALI Y LOS TRES SECTORES DE BAMAKO.
+//
+// El mapa enseña todo lo que se puede dibujar en el mapa, y los sectores de
+// Bamako se dibujan. Contar solo las regiones es contar la mitad de lo que el
+// cliente ve en la pantalla.
+//
+const ZONAS_DEL_MAPA = 12   // 9 regiones + 3 sectores de Bamako
+if (mapa.zonas.length === ZONAS_DEL_MAPA) ok(`el mapa devuelve ${mapa.zonas.length} zonas`)
+else mal(`el mapa devuelve ${mapa.zonas.length}, esperaban ${ZONAS_DEL_MAPA}`)
 
 for (const nec of ['lat', 'lng', 'poligono']) {
   const falta = mapa.zonas.filter((z) => z[nec] === null || z[nec] === undefined)
@@ -302,7 +310,7 @@ if (soloDeA.zonas.length === 3) ok(`el filtro por comercial devuelve sus ${soloD
 else mal(`el filtro devuelve ${soloDeA.zonas.length}, esperaba 3`)
 
 const sinFiltro = await Z.listarZonasMapa({ periodo: 'MES' })
-if (sinFiltro.zonas.length === 9) ok('sin filtro devuelve las 9')
+if (sinFiltro.zonas.length === ZONAS_DEL_MAPA) ok(`sin filtro devuelve las ${ZONAS_DEL_MAPA}`)
 else mal(`sin filtro devuelve ${sinFiltro.zonas.length}`)
 
 // Y el filtro NO PUEDE devolver zonas de otro.

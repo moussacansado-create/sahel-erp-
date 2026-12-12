@@ -222,11 +222,20 @@ titulo('4 · QUE NO SE ROMPIÓ NADA DE LO DE ANTES')
 // `com_ficha_zona()` funciona, eso es lo que importa.
 //
 const ficha = await query('SELECT * FROM com_ficha_zona()')
-if (ficha.length === 9) ok('com_ficha_zona() sigue devolviendo las 9 zonas')
-else mal(`com_ficha_zona() devuelve ${ficha.length}`)
+//
+// DOCE, NO NUEVE: SON LAS NUEVE REGIONES DE MALI Y LOS TRES SECTORES DE BAMAKO.
+//
+// El contador se quedó en 9 porque la ficha se escribió antes de que existiera
+// la migración 036, que añade los tres sectores con su centroide y su polígono.
+// Los sectores SON demarcaciones: salen en el mapa y tienen ficha. Contarlos
+// como si fueran 9 sería mirar la pantalla y no ver lo que hay.
+//
+const ZONAS_ESPERADAS = 12   // 9 regiones + 3 sectores de Bamako
+if (ficha.length === ZONAS_ESPERADAS) ok(`com_ficha_zona() sigue devolviendo las ${ZONAS_ESPERADAS} zonas`)
+else mal(`com_ficha_zona() devuelve ${ficha.length}, esperaban ${ZONAS_ESPERADAS}`)
 
 const conGuion = ficha.filter((z) => !z.tiene_objetivo && z.cumplimiento_pct === null)
-if (conGuion.length === 9) ok('  → y las nueve sin objetivo siguen con el cumplimiento en NULL')
+if (conGuion.length === ZONAS_ESPERADAS) ok(`  → y las ${ZONAS_ESPERADAS} sin objetivo siguen con el cumplimiento en NULL`)
 else mal(`  → ${conGuion.length} con NULL`)
 
 const potencialNull = ficha.every((z) => z.poblacion === null && z.clientes_potenciales === null)

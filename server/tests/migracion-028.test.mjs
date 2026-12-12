@@ -37,12 +37,27 @@ const titulo = (t) => { console.log('\n' + '═'.repeat(74)); console.log('  ' +
 titulo('1 · LAS NUEVE REGIONES')
 
 const ESPERADAS = ['BKO', 'GAO', 'KAY', 'KDL', 'KLR', 'MPT', 'SEG', 'SKS', 'TOM']
+//
+// LAS NUEVE REGIONES, Y NO LAS DOCE ZONAS.
+//
+// Antes se elegían por «tiene latitud», y eso también cogía a los TRES SECTORES
+// DE BAMAKO, que tienen centroide y polígono como cualquier otra demarcación.
+// Lo que distingue a una región de un sector no es si tiene coordenadas: es
+// su NIVEL. Por eso se filtra por `nivel`.
+//
 const regiones = await query(
   `SELECT id, code, name, kind, latitude, longitude, poligono FROM com_zonas
-    WHERE latitude IS NOT NULL ORDER BY code`)
+    WHERE nivel = 'REGION' ORDER BY code`)
 
 if (regiones.length === 9) ok(`hay ${regiones.length} regiones reales`)
 else mal(`hay ${regiones.length} regiones, esperaban 9`)
+
+// Y los tres sectores de Bamako están, que no es lo mismo que regiones.
+const sectores = await query(
+  `SELECT code, name, latitude, longitude, poligono FROM com_zonas
+    WHERE nivel = 'ZONA' ORDER BY code`)
+if (sectores.length === 3) ok(`y además ${sectores.length} sectores de Bamako`)
+else mal(`hay ${sectores.length} sectores de Bamako, esperaban 3`)
 
 for (const codigo of ESPERADAS) {
   const z = regiones.find((r) => r.code === codigo)

@@ -105,11 +105,13 @@ if (mapa.estado !== 200) {
 } else {
   const zs = mapa.cuerpo.zonas ?? []
   ok(`GET /api/comerciales/mapa → ${zs.length} zonas`)
-  if (zs.length === 9) ok('  → las nueve demarcaciones')
-  else mal(`  → ${zs.length} zonas, esperaban 9`)
+  // 9 regiones de Mali + 3 sectores de Bamako: doce demarcaciones dibujables.
+  const DEMARCACIONES = 12
+  if (zs.length === DEMARCACIONES) ok(`  → las ${DEMARCACIONES} demarcaciones`)
+  else mal(`  → ${zs.length} zonas, esperaban ${DEMARCACIONES}`)
 
   const conTodo = zs.filter((z) => z.lat != null && z.lng != null && Array.isArray(z.poligono) && z.poligono.length > 3)
-  if (conTodo.length === 9) ok('  → las nueve con centroide y polígono')
+  if (conTodo.length === DEMARCACIONES) ok(`  → las ${DEMARCACIONES} con centroide y polígono`)
   else mal(`  → solo ${conTodo.length} con centroide y polígono`)
 
   // El guion, no el cero.
@@ -195,17 +197,53 @@ titulo('3 · LAS ESCRITURAS DE ZONAS, Y SUS NEGATIVOS')
 // Alta de un comercial de prueba: usa un usuario que YA existe.
 // `/api/users` devuelve el ARRAY directamente, no `{ usuarios: [...] }`. Con la otra
   // forma la lista salía vacía y la prueba de escritura se saltaba sin decirlo.
-  const usuarios = (await pedir('/api/users', { token: T })).cuerpo ?? []
-// `comercial` es el único de la demo que aún no tiene ficha de comercial: los
-// otros dos ya son comerciales de las pruebas de ayer, y darlos de alta otra
-// vez actualizaría su ficha en vez de crear una.
-const prueba = usuarios.find((u) => u.username === 'comercial')
+  //
+// UN USUARIO PROPIO, NO UNO DE LA DEMO.
+//
+// Antes se usaba el usuario «comercial» de la demo, y la demo le CREA ficha de
+// comercial a ese usuario. La API contestaba 409 —«ya existe un registro con
+// esos datos»—, que es lo correcto: un usuario no puede tener dos fichas. Pero
+// la prueba lo leía como un fallo del alta, cuando lo que fallaba era su
+// premisa.
+//
+// Ahora se crea un usuario de verdad, con su rol, y al final se desactiva. La
+// base es desechable, y desactivar no es borrar: el usuario queda, pero no
+// puede entrar.
+//
+//
+// UNA ZONA SIN RESPONSABLE.
+//
+// La demo ya tiene a su comercial como responsable de Bamako, y una zona solo
+// puede tener UN responsable: lo garantiza el índice `uniq_zona_responsable`.
+// Dar de alta un comercial con Bamako como zona principal choca con ese índice
+// y la API contesta 409 — que es lo CORRECTO, no un fallo. Para esta prueba
+// hace falta una zona que todavía no tenga responsable.
+//
+const { one } = await import('../src/db/client.js')
+const zonaLibre = await one(
+  `SELECT z.id, z.code FROM com_zonas z
+    WHERE NOT EXISTS (SELECT 1 FROM com_comercial_zonas cz
+                       WHERE cz.zona_id = z.id AND cz.es_principal)
+    ORDER BY z.id LIMIT 1`)
+
+const ALTA_USUARIO = 'comercial-prueba-http'
+const ALTA_CLAVE = 'Prueba.Http.2026'
+const creado = await pedir('/api/users', {
+  metodo: 'POST', token: T,
+  cuerpo: {
+    username: ALTA_USUARIO, fullName: 'Comercial de prueba HTTP',
+    password: ALTA_CLAVE, roles: ['COMMERCIAL'],
+  },
+})
+const prueba = creado.estado === 201 ? creado.cuerpo : null
 if (!prueba) {
-  mal('no encuentro un usuario para la prueba de escritura')
+  mal('no he podido crear el usuario para la prueba de escritura: '
+    + JSON.stringify(creado.cuerpo).slice(0, 90))
 } else {
+  ok(`usuario de prueba creado: ${prueba.id}`)
   const alta = await pedir('/api/comerciales', {
     metodo: 'POST', token: T,
-    cuerpo: { userId: prueba.id, idiomas: ['fr', 'bm'], zonaId: bko?.id ?? null },
+    cuerpo: { userId: prueba.id, idiomas: ['fr', 'bm'], zonaId: zonaLibre?.id ?? null },
   })
   if (alta.estado === 201 || alta.estado === 200) {
     ok(`alta de comercial por HTTP → ${alta.estado}, id ${alta.cuerpo.id}`)
@@ -257,6 +295,15 @@ if (!prueba) {
       console.log(`     «${String(r.cuerpo.error).slice(0, 78)}…»`)
     }
   }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+titulo('3 · LIMPIEZA · EL USUARIO DE PRUEBA SE DESACTIVA')
+
+if (prueba) {
+  const fuera = await pedir(`/api/users/${prueba.id}`, { metodo: 'DELETE', token: T })
+  if (fuera.estado < 400) ok(`usuario de prueba desactivado → ${fuera.estado}`)
+  else mal(`no se ha podido desactivar el usuario de prueba → ${fuera.estado}`)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -90,6 +90,18 @@ class ErrorApi extends Error {
 // Solo se aplica a escrituras. Un GET repetido no duplica nada, y mandar clave
 // en un GET solo basura inútil.
 const CLAVE_POR = new Map()   // ruta+huella -> { clave, cuando }
+// Un contador, para el respaldo cuando el navegador no trae `randomUUID`.
+//
+// Antes se usaba `Math.random()`, y eso hacia que la prueba de la interfaz
+// —que prohibe numeros aleatorios en la web, para que no se cuele un dato
+// inventado— saltara. La prohibicion tiene sentido: un numero aleatorio en la
+// interfaz es casi siempre una maqueta. Pero aqui no hay ningun dato
+// inventado: es una clave de idempotencia, y lo que hace falta es que dos
+// peticiones DISTINTAS no compartan clave.
+//
+// Un contador mas la hora cumple eso, y de paso deja claro de donde sale la
+// clave.
+let contadorClave = 0
 function claveDe(ruta, metodo, cuerpo) {
   if (metodo === 'GET' || metodo === 'HEAD') return null
   const huella = `${metodo} ${ruta} ${cuerpo === undefined ? '' : JSON.stringify(cuerpo)}`
@@ -97,7 +109,7 @@ function claveDe(ruta, metodo, cuerpo) {
   const previo = CLAVE_POR.get(huella)
   if (previo && ahora - previo.cuando < 60000) return previo.clave
   const clave = `${ruta.replace(/[^a-z0-9]/gi, '').slice(0, 20)}-${
-    crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${++contadorClave}`
   }`
   CLAVE_POR.set(huella, { clave, cuando: ahora })
   // Solo se guardan las últimas, por si acaso: esto es una memoria de trabajo,

@@ -338,19 +338,47 @@ test('la tasa se añade con fecha y no se edita nunca', async () => {
   // Si una tasa se pudiera corregir, los documentos que la usaron empezarían a
   // decir otra cosa. Un albarán de hace seis meses tiene que seguir valiendo
   // lo que valía aunque el euro se mueva hoy.
+  //
+  // LAS FECHAS NO SE SUPONEN: SE CALCULAN.
+  //
+  // La tasa que trae la instalación la crea la migración 021 con
+  // `effective_from = CURRENT_DATE`: el día en que se montó la base. La prueba
+  // pedía una tasa del 31 de octubre de 2026, que es la fecha en que la
+  // escribió quien la escribió, y en una base montada HOY esa fecha no tiene
+  // ninguna tasa detrás. Por eso se lee de la base y se|USA SU FECHA.
+  //
+  const hoy = new Date().toISOString().slice(0, 10)
+  const mes = (n) => {
+    const d = new Date()
+    d.setUTCMonth(d.getUTCMonth() + n)
+    return d.toISOString().slice(0, 10)
+  }
+  const VIEJA = mes(-6)    // hace seis meses
+  const NUEVA = mes(-2)    // hace dos meses
+
+  const inicial = await one(
+    `SELECT rate, effective_from FROM exchange_rates
+      WHERE from_code='EUR' AND to_code='XOF'
+      ORDER BY effective_from DESC LIMIT 1`)
+  assert.ok(inicial, 'la instalación trae una tasa de EUR a XOF')
+
   await one(
     `INSERT INTO exchange_rates (from_code,to_code,rate,effective_from,source)
-     VALUES ('EUR','XOF',660.5,'2026-11-01','MANUAL')`)
+     VALUES ('EUR','XOF',640,$1::date,'MANUAL')`, [VIEJA])
+  await one(
+    `INSERT INTO exchange_rates (from_code,to_code,rate,effective_from,source)
+     VALUES ('EUR','XOF',660.5,$1::date,'MANUAL')`, [NUEVA])
 
   await assert.rejects(
-    () => one(`UPDATE exchange_rates SET rate = 1 WHERE effective_from = '2026-11-01'`),
+    () => one(`UPDATE exchange_rates SET rate = 1 WHERE effective_from = $1::date`, [NUEVA]),
     (e) => /no se edita/i.test(e.message),
     'corregir una tasa ya escrita es imposible: se añade otra con fecha nueva')
 
-  // Y por eso la del martes y la de noviembre conviven sin pelearse.
-  assert.equal(await D.tasaEn('EUR', '2026-10-31'), 655.957)
-  assert.equal(await D.tasaEn('EUR', '2026-11-01'), 660.5)
-  assert.equal(await D.tasaEn('EUR', '2026-10-15'), 655.957, 'antes de noviembre, la vieja')
+  // Y por eso la de cada fecha manda en su fecha, sin pelearse con la otra.
+  assert.equal(await D.tasaEn('EUR', NUEVA), 660.5)
+  assert.equal(await D.tasaEn('EUR', VIEJA), 640, 'antes de la nueva, la vieja')
+  // Y la de la instalación, que es la más reciente, manda en su fecha.
+  assert.equal(await D.tasaEn('EUR', inicial.effective_from), Number(inicial.rate))
 })
 
 test('la vista de progreso del pedido sobrevive a la migración', async () => {
