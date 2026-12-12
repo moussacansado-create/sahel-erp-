@@ -818,7 +818,7 @@ de verdad pasan dos.
 El motivo está en cómo se consume: **el lote se elige antes de bloquearlo**.
 Las diez peticiones leen la vista FEFO, eligen el mismo lote —el primero de la
 lista— y luego intentan consumirlo. La primera lo deja agotado y las otras
-nueve se(find)en con «el lote está agotado», **en vez de pasar al siguiente
+nueve se quedan con «el lote está agotado», **en vez de pasar al siguiente
 lote que sí tiene existencias**.
 
 En PGlite no se ve porque todo pasa por una única conexión y las peticiones
