@@ -1,29 +1,43 @@
-# CleanSahel ERP — Documentación
+# Sahel ERP — Documentación
 
-Aplicación nueva para la fábrica y distribución de productos de higiene en Mali.
-Construida desde cero, separada por completo de la aplicación anterior.
+Aplicación de gestión para la fábrica y distribución de productos de higiene en
+Mali. Construida desde cero, separada por completo de la aplicación anterior.
+
+**Producción:** https://sahel-erp.onrender.com
 
 ## Documentación
 
-- **[ARQUITECTURA.md](ARQUITECTURA.md)** — el modelo entero: entidades, relaciones,
-  estados, permisos, flujos y las reglas que el sistema garantiza.
-- **[DESPLIEGUE.md](DESPLIEGUE.md)** — entornos separados y configuración prevista
-  para Render PostgreSQL. *(Todavía no se ha creado nada en producción.)*
-- **[SEGURIDAD.md](SEGURIDAD.md)** — modelo de autenticación, sesiones y permisos.
+- **[docs/ARQUITECTURA.md](docs/ARQUITECTURA.md)** — el modelo entero: entidades,
+  relaciones, estados, permisos, flujos y las reglas que el sistema garantiza.
+- **[docs/DESPLIEGUE.md](docs/DESPLIEGUE.md)** — los entornos y cómo se
+  separan.
+- **[docs/SEGURIDAD.md](docs/SEGURIDAD.md)** — modelo de autenticación, sesiones
+  y permisos.
+- **[docs/AUDITORIA-FUNCIONAL.md](docs/AUDITORIA-FUNCIONAL.md)** — el estado
+  real de cada módulo, módulo por módulo.
+- **[docs/RECUPERACION-Y-OPERACION.md](docs/RECUPERACION-Y-OPERACION.md)** —
+  **el manual de operación**: cómo levantar el sistema, los planes y sus
+  costes, las copias de seguridad, el simulacro de restauración, la vigilancia
+  y qué hacer si algo se rompe.
+- **[docs/INFORME-RECUPERACION.md](docs/INFORME-RECUPERACION.md)** — el informe
+  de la recuperación de diciembre de 2026: qué pasó, qué se ha recuperado y
+  qué falta.
 
 ## Estructura
 
 ```
-cleansahel-v2/
+sahel-erp/
+├── render.yaml            La infraestructura de producción, en código
 ├── db/
-│   └── migrations/       SQL versionado, solo hacia adelante
+│   └── migrations/        SQL versionado, solo hacia adelante
+├── infra/                 Copias de seguridad, restauración, vigilancia
 ├── server/
 │   ├── src/
-│   │   ├── config/       Variables de entorno, validadas al arrancar
-│   │   ├── db/           Cliente, migrador, semillas
-│   │   ├── security/     Hash, tokens, sesiones, permisos
-│   │   └── core/         Libro mayor de stock, FEFO
-│   └── tests/            Pruebas sobre PostgreSQL real
+│   │   ├── config/        Variables de entorno, validadas al arrancar
+│   │   ├── db/            Cliente, migrador, semillas, instalador
+│   │   ├── security/      Hash, tokens, sesiones, permisos
+│   │   └── core/          Libro mayor de stock, FEFO
+│   └── tests/             Pruebas sobre PostgreSQL real
 └── docs/
 ```
 
@@ -39,13 +53,46 @@ export JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toStr
 npm run migrate     # crea el esquema y los datos del sistema
 npm run dev         # arranca la API en el puerto 3000
 
+# Un administrador, cuando la base está vacía
+ADMIN_PASSWORD='una contraseña larga' npm run crear-admin
+
 # Pruebas
-npm test            # núcleo: stock, lotes, permisos, auditoría
-npm run test:auth   # autenticación, sesiones, usuarios, roles
-npm run test:all    # las dos
+npm test               # núcleo: stock, lotes, permisos, auditoría
+npm run test:auth      # autenticación, sesiones, usuarios, roles
+npm run test:instalador # arranque de una base desde cero
+npm run test:all       # las dos primeras
 ```
 
-Para trabajar contra un PostgreSQL de servidor, basta con `DATABASE_URL`.
+Para trabajar contra un PostgreSQL de servidor, basta con `DATABASE_URL`:
+
+```bash
+DATABASE_URL=postgresql://usuario:clave@host/base npm run instalar
+```
+
+Y la prueba de end to end, contra un PostgreSQL de verdad:
+
+```bash
+node server/tests/e2e-postgres-real.mjs
+```
+
+## En producción
+
+| Qué | Dónde |
+|---|---|
+| La infraestructura | [`render.yaml`](render.yaml), aplicado como *Blueprint* |
+| La copia diaria | `infra/respaldo-postgres.sh`, en una tarea programada |
+| El simulacro de restauración | `infra/drill-restauracion.sh`, los domingos |
+| La vigilancia | `infra/vigilancia.sh` y `.github/workflows/vigilancia.yml` |
+| La comprobación | `infra/verificar-produccion.sh` |
+| La validación del fichero | `infra/validar-blueprint.py` |
+
+```bash
+# Comprobar que el fichero de infraestructura encaja con el esquema de Render
+python3 infra/validar-blueprint.py
+
+# Comprobar que la aplicación responde como tiene que responder
+bash infra/verificar-produccion.sh
+```
 
 ## Reglas que no se negocian
 
@@ -62,19 +109,28 @@ Para trabajar contra un PostgreSQL de servidor, basta con `DATABASE_URL`.
    Los carga la empresa.
 7. **Ningún secreto en el repositorio.** Si falta una variable obligatoria, la
    aplicación no arranca.
+8. **Las migraciones son inmutables.** Si una ya se aplicó, no se toca: se
+   corrige con una migración nueva.
+9. **La salud mira la base.** `/api/health` no dice «estoy vivo» sin comprobar
+   que la base conteste, porque un servicio sano con la base caída no es sano.
 
-## Fases
+## Módulos
 
-| Fase | Contenido | Estado |
-|---|---|---|
-| 0 | Arquitectura, modelo de datos, seguridad | ✅ Hecha |
-| 1 | Usuarios, autenticación, sesiones, roles y permisos | ✅ Hecha |
-| 2 | Materias primas, envases, productos, inventario | Pendiente |
-| 3 | Lotes, recetas, producción, mermas | Pendiente |
-| 4 | Pedidos, clientes, QR, entregas | Pendiente |
-| 5 | Comerciales, ventas, zonas, mapa | Pendiente |
-| 6 | Trazabilidad, recalls, historial | Pendiente |
-| 7 | Compras, proveedores, gastos | Pendiente |
-| 8 | Dashboard, informes, análisis | Pendiente |
-| 9 | Interfaz profesional, móvil, tablet | Pendiente |
-| 10 | Pruebas completas, backups, producción | Pendiente |
+| Módulo | Estado |
+|---|---|
+| Usuarios, autenticación, sesiones, roles y permisos | ✅ Terminado |
+| Clientes y fichas de cliente | ✅ Terminado |
+| Zonas, mapa comercial, ranking y fichas | ✅ Terminado |
+| Visitas, seguimiento, tareas e incidencias | ✅ Terminado |
+| Pedidos y tarifas | ✅ Terminado |
+| Preparación, albaranes y entregas | ✅ Terminado |
+| Cobros, pagos, caja y cierre diario | ✅ Terminado |
+| Comisiones comerciales | ✅ Terminado |
+| Materias primas, envases, lotes | ✅ Terminado |
+| Recetas y producción | ✅ Terminado |
+| Stock, movimientos y trazabilidad | ✅ Terminado |
+| Compras, proveedores y gastos | ✅ Terminado |
+| Historial, auditoría y copias | ✅ Terminado |
+
+El detalle de cada uno está en
+[docs/AUDITORIA-FUNCIONAL.md](docs/AUDITORIA-FUNCIONAL.md).
