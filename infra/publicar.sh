@@ -43,7 +43,8 @@
 
 set -uo pipefail
 
-API="https://api.render.com/v1"
+# La URL de la API se puede cambiar para probarlo contra un simulador.
+API="${RENDER_API_URL:-https://api.render.com/v1}"
 SERVICIO="${RENDER_SERVICIO:-sahel-erp}"
 BASE_NOMBRE="${RENDER_BASE:-sahel-db}"
 REPO="${RENDER_REPO:-https://github.com/moussacansado-create/sahel-erp-}"
@@ -132,6 +133,13 @@ FINAL_SH
     ok "Push a ${RAMA} hecho"
   else
     mal "No se ha podido subir a ${RAMA}"
+    echo ''
+    echo '  Se para aquí a propósito.'
+    echo '  El código que hay en GitHub es el VIEJO: sin el instalador'
+    echo '  arreglado y sin las migraciones 081 y 082. Desplegarlo ahora'
+    echo '  dejaría el servicio con el esquema viejo y sin base nueva,'
+    echo '  que es peor que no desplegar. Se arregla el token y se repite.'
+    exit 1
   fi
 fi
 
@@ -160,7 +168,7 @@ WORKSPACE_ID="$(echo "${SERVICIOS}" | jq -r --arg n "${SERVICIO}" '.[] | select(
 # POR QUÉ SE LEE `suspenders`: es el motivo por el que Render lo tiene parado,
 # y sin él no se sabe si es falta de pago, límites de uso o un problema del
 # despliegue. Se imprime porque es la diferencia entre «se reactiva» y
-«se reactiva y vuelve a caerse».
+#«se reactiva y vuelve a caerse».
 SUSPENDERS="$(echo "${SERVICIOS}" | jq -r --arg n "${SERVICIO}" '.[] | select(.name==$n) | (.suspenders // [] | join(", "))')"
 ok "El servicio ${SERVICIO} existe (${SERVICE_ID})"
 ok "Suspendido: ${ESTADO} · Plan: ${PLAN_ACTUAL}"
@@ -168,14 +176,56 @@ ok "Suspendido: ${ESTADO} · Plan: ${PLAN_ACTUAL}"
 ok "Workspace: ${WORKSPACE_ID}"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 3 · LA BASE DE DATOS
+# 3 · EL BLUEPRINT
 # ─────────────────────────────────────────────────────────────────────────────
-paso '3. La base de datos'
+paso '3. El Blueprint'
+
+# Un Blueprint Instance creado en el panel queda ligado al repositorio. Si
+# existe, el `render.yaml` es la fuente de la verdad: el push a `main` dispara
+# la sincronización y el blueprint CREA O ADOPTA lo que declara, con sus mismos
+# nombres. Por eso NO se crea nada a mano cuando hay blueprint: crear la base
+# aparte y luego aplicar el blueprint sería justo la forma de duplicarla.
+BLUEPRINTS="$(render GET /blueprints)"
+BP_ID="$(echo "${BLUEPRINTS}" | jq -r --arg r "${REPO}" '.[] | select(.repo==$r) | .id' | head -1)"
+CON_BP=0
+if [ -n "${BP_ID}" ]; then
+  CON_BP=1
+  ok "Hay un Blueprint para este repositorio (${BP_ID})"
+  if [ "${SIMULAR}" = "1" ]; then
+    ok "SIMULADO: se apuntaría a render.yaml en ${RAMA}, con sincronización automática"
+    ok "SIMULADO: el blueprint crearía o adoptaría sahel-db (disco 5 GB, PostgreSQL 16) y la tarea programada de la copia"
+  else
+    render PATCH "/blueprints/${BP_ID}" "$(jq -nc --arg rama "${RAMA}" '{path:"render.yaml", branch:$rama, autoSync:true}')" >/dev/null
+    ok "Apuntado a render.yaml en ${RAMA}, con sincronización automática"
+    ok "El push de antes ya ha pedido la sincronización: el blueprint se lleva la base con disco y la tarea de la copia"
+  fi
+else
+  aviso 'No hay Blueprint para este repositorio: la base se creará aquí, y la tarea programada de la copia habrá que crearla en el panel (New Blueprint Instance)'
+fi
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4 · LA BASE DE DATOS
+# ─────────────────────────────────────────────────────────────────────────────
+paso '4. La base de datos'
 
 BASES="$(render GET /postgres)"
 POSTGRES_ID="$(echo "${BASES}" | jq -r --arg n "${BASE_NOMBRE}" '.[] | select(.name==$n) | .id' | head -1)"
 
-if [ -z "${POSTGRES_ID}" ]; then
+if [ "${CON_BP}" = "1" ]; then
+  # La crea el blueprint. Aquí solo se espera a que aparezca, y si no aparece
+  # se avisa en vez de inventarse un id.
+  for i in $(seq 1 30); do
+    if [ -n "${POSTGRES_ID}" ]; then break; fi
+    sleep 10
+    BASES="$(render GET /postgres)"
+    POSTGRES_ID="$(echo "${BASES}" | jq -r --arg n "${BASE_NOMBRE}" '.[] | select(.name==$n) | .id' | head -1)"
+  done
+  if [ -n "${POSTGRES_ID}" ]; then
+    ok "${BASE_NOMBRE} está (${POSTGRES_ID}) — la ha puesto el blueprint"
+  else
+    mal "${BASE_NOMBRE} no aparece: mira en el panel si el blueprint se ha sincronizado"
+  fi
+elif [ -z "${POSTGRES_ID}" ]; then
   if [ "${SIMULAR}" = "1" ]; then
     ok "SIMULADO: se crearía ${BASE_NOMBRE} (${PLAN_BD}, disco ${DISCO_GB} GB, PostgreSQL ${PGVERSION})"
   else
@@ -194,33 +244,41 @@ else
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 4 · LAS VARIABLES Y EL PLAN
+# 5 · LAS VARIABLES Y EL PLAN
 # ─────────────────────────────────────────────────────────────────────────────
-paso '4. Variables de entorno y plan'
+paso '5. Variables de entorno y plan'
 
 if [ "${SIMULAR}" = "1" ]; then
-  ok 'SIMULADO: se pondrían DATABASE_URL, DATABASE_SSL, JWT_SECRET, ADMIN_*, NODE_ENV y CORS_ORIGINS'
+  ok 'SIMULADO: se pondrían ADMIN_PASSWORD, ADMIN_EMAIL y ADMIN_NAME, sin pisar las que ya haya'
   ok "SIMULADO: el servicio pasaría a ${PLAN_WEB} con la salud en /api/health"
 else
-  CONEXION="$(render GET "/postgres/${POSTGRES_ID}/connection-info" | jq -r '.connectionString // .internalConnectionString // empty')"
-  if [ -z "${CONEXION}" ]; then
-    mal 'No he podido leer la cadena de conexión de la base'
+  # EL PUT DE VARIABLES REEMPLAZA EL CONJUNTO ENTERO. Por eso primero se leen
+  # las que hay, se añaden las del administrador y se manda todo junto: si se
+  # mandara solo las nuevas, se perderían el DATABASE_URL y el JWT_SECRET que
+  # pone el blueprint, y el servicio se quedaría sin base.
+  ACTUALES="$(render GET "/services/${SERVICE_ID}/env-vars")"
+  EXTRA=""
+  if [ "${CON_BP}" != "1" ]; then
+    CONEXION="$(render GET "/postgres/${POSTGRES_ID}/connection-info" | jq -r '.connectionString // .internalConnectionString // empty')"
+    if [ -z "${CONEXION}" ]; then
+      mal 'No he podido leer la cadena de conexión de la base'
+      exit 1
+    fi
+    JWT="$(openssl rand -hex 32)"
+    EXTRA="$(jq -nc --arg db "${CONEXION}" --arg jwt "${JWT}" --arg url "${URL}" '[{key:"NODE_ENV",value:"production"},{key:"JWT_SECRET",value:$jwt},{key:"DATABASE_URL",value:$db},{key:"DATABASE_SSL",value:"true"},{key:"CORS_ORIGINS",value:$url}]')"
+  fi
+  ENTORNO="$(jq -nc --argjson act "${ACTUALES:-[]}" --argjson extra "${EXTRA:-[]}" --arg adm "${ADMIN_PASSWORD:-}" --arg email "${ADMIN_EMAIL:-}" --arg nombre "${ADMIN_NAME:-Administrador}" -f infra/env-vars.jq)"
+  if [ -z "${ENTORNO}" ]; then
+    mal 'No he podido preparar las variables de entorno'
     exit 1
   fi
-
-  JWT="$(openssl rand -hex 32)"
-  ENTORNO="$(jq -nc \
-    --arg db "${CONEXION}" --arg jwt "${JWT}" --arg url "${URL}" --arg adm "${ADMIN_PASSWORD:-}" --arg email "${ADMIN_EMAIL:-}" --arg nombre "${ADMIN_NAME:-Administrador}" \
-    '[{key:"NODE_ENV",value:"production"},'
-     '{key:"JWT_SECRET",value:$jwt},'
-     '{key:"DATABASE_URL",value:$db},'
-     '{key:"DATABASE_SSL",value:"true"},'
-     '{key:"CORS_ORIGINS",value:$url},'
-     '{key:"ADMIN_PASSWORD",value:$adm},'
-     '{key:"ADMIN_EMAIL",value:$email},'
-     '{key:"ADMIN_NAME",value:$nombre}]')"
-  render PUT "/services/${SERVICE_ID}/env-vars" "${ENTORNO}" >/dev/null
-  ok 'Variables de entorno puestas'
+  RESPUESTA="$(render PUT "/services/${SERVICE_ID}/env-vars" "${ENTORNO}")"
+  if echo "${RESPUESTA}" | head -c 300 | grep -qiE '"(error|message)"'; then
+    mal 'Render no ha aceptado las variables de entorno'
+    echo "${RESPUESTA}" | head -c 300
+    exit 1
+  fi
+  ok 'Variables de entorno puestas (las del administrador y las que ya había, sin pisar ninguna)'
 
   CAMBIO="$(jq -nc --arg repo "${REPO}" --arg rama "${RAMA}" --arg plan "${PLAN_WEB}" \
     '{repo:$repo, branch:$rama, autoDeployTrigger:"commit", serviceDetails:{plan:$plan, healthCheckPath:"/api/health", maxShutdownDelaySeconds:120}}')"
@@ -231,7 +289,7 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 # 5 · REANUDAR
 # ─────────────────────────────────────────────────────────────────────────────
-paso '5. Reanudar el servicio'
+paso '6. Reanudar el servicio'
 
 if [ "${SIMULAR}" = "1" ]; then
   ok 'SIMULADO: se reanudaría el servicio y se dispararía un despliegue'
@@ -249,7 +307,7 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 # 6 · VERIFICAR
 # ─────────────────────────────────────────────────────────────────────────────
-paso '6. Verificar en la URL de siempre'
+paso '7. Verificar en la URL de siempre'
 
 if [ "${SIMULAR}" = "1" ]; then
   echo '  SIMULADO: aquí se ejecutaría infra/verificar-produccion.sh'
