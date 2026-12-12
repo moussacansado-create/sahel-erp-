@@ -119,6 +119,27 @@ const MATRIZ = {
     ['production', 'create'],
   ],
 
+  //
+  // EL ALMACÉN
+  //
+  // Recibe mercancía y ajusta existencias. Lo JUSTO para eso, y nada más:
+  //
+  //   · ver existencias, lotes, catálogo, panel, alertas e historial
+  //   · `inventory:create` — registrar la recepción
+  //   · `inventory:edit`   — los ajustes
+  //
+  // Ni compras (eso es de contabilidad, desde la 079), ni producción, ni
+  // ventas, ni caja, ni reparto, ni usuarios. La decisión es del responsable
+  // del ERP: «ADMIN y responsables de almacén expresamente autorizados, con
+  // registro de cada movimiento». Expresamente: el rol existe y hay que
+  // darlo.
+  //
+  ALMACEN: [
+    ...pv('inventory'), ...pv('lots'), ...pv('raw_materials'), ...pv('packaging'),
+    ...pv('products'), ...pv('dashboard'), ...pv('alerts'), ...pv('history'),
+    ['inventory', 'create'], ['inventory', 'edit'],
+  ],
+
   ACCOUNTING: [
     ...pv('sales'), ...pv('orders'), ...pv('purchases'), ...pv('suppliers'),
     ...pv('expenses'), ...pv('reports'), ...pv('inventory'), ...pv('dashboard'),
@@ -261,6 +282,10 @@ const NOMBRES_ROL = {
   ACCOUNTING: 'Contabilidad',
   DELIVERY: 'Entregas / Reparto',
   COMMERCIAL: 'Comercial',
+  // El almacén: recibe mercancía y ajusta existencias. Lo creó la migración
+  // 081, y aquí se añade para que una instalación desde cero salga igual que
+  // una que ya está montada.
+  ALMACEN: 'Almacén',
 }
 
 async function sembrarRoles() {

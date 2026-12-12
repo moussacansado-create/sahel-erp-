@@ -25,6 +25,8 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET
   ?? 'clave-de-prueba-esto-no-es-real-1234567890123456789012345678901234567890'
 import { CARPETA_PRUEBAS } from './carpeta-prueba.js'
+import { comprobarIntegracionComercial } from './ayuda-integracion.mjs'
+
 process.env.PGLITE_DIR = CARPETA_PRUEBAS
 
 const { query, one, closeDb } = await import('../src/db/client.js')
@@ -438,14 +440,9 @@ ok(`${c027.length} tablas com_* en total`)
 const v = await query("SELECT viewname FROM pg_views WHERE schemaname='public' AND viewname LIKE 'com_%' ORDER BY viewname")
 ok(`vistas: ${v.map((x) => x.viewname).join(', ')}`)
 
-const fks = await query(`
-  SELECT tc.table_name AS desde, ccu.table_name AS hacia FROM information_schema.table_constraints tc
-    JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name
-   WHERE tc.constraint_type='FOREIGN KEY' AND tc.table_name LIKE 'com\\_%'`)
-const ERP = ['items','sales_orders','sales_order_lines','payments','users','customers','audit_log','zones','lots']
-const fuera = fks.filter((f) => ERP.includes(f.hacia))
-if (fuera.length === 0) ok(`ninguna clave foránea de com_* hacia el ERP (${fks.length} internas)`)
-else for (const f of fuera) mal(`com_${f.desde} → ${f.hacia}`)
+// La integración con el ERP: el módulo no puede tumbarlo. La comprobación
+// es la misma de la 027 y de la 028, y vive en `ayuda-integracion.mjs`.
+await comprobarIntegracionComercial({ ok, mal }, query)
 
 // ═══════════════════════════════════════════════════════════════════════════
 titulo(fallos === 0 ? 'LAS CONSULTAS DE ZONAS ESTÁN VERIFICADAS' : `HAY ${fallos} FALLOS`)

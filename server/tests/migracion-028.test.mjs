@@ -17,6 +17,8 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET
   ?? 'clave-de-prueba-esto-no-es-real-1234567890123456789012345678901234567890'
 import { CARPETA_PRUEBAS } from './carpeta-prueba.js'
+import { comprobarIntegracionComercial } from './ayuda-integracion.mjs'
+
 process.env.PGLITE_DIR = CARPETA_PRUEBAS
 
 const { query, one, closeDb } = await import('../src/db/client.js')
@@ -291,18 +293,14 @@ if (p2) {
   else mal(`Kidal declara ${fichaKdl?.comerciales_asignados} comerciales, esperaba 2`)
 }
 
-// ─── El aislamiento sigue ─────────────────────────────────────────────────
-titulo('6 · AISLAMIENTO Y LO QUE NO SE TOCÓ')
+// ─── La integración con el ERP ─────────────────────────────────────────────
+titulo('6 · INTEGRACIÓN CON EL ERP: QUE NO LO PUEDA TUMBAR')
 
-const fks = await query(`
-  SELECT tc.table_name AS desde, ccu.table_name AS hacia
-    FROM information_schema.table_constraints tc
-    JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name
-   WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_name LIKE 'com\\_%'`)
-const ERP = ['items', 'sales_orders', 'sales_order_lines', 'payments', 'stock_movements', 'lots', 'users', 'customers', 'audit_log', 'zones']
-const fksFuera = fks.filter((f) => ERP.includes(f.hacia))
-if (fksFuera.length === 0) ok(`ninguna clave foránea de com_* hacia el ERP (${fks.length} internas)`)
-else for (const f of fksFuera) mal(`com_${f.desde} → ${f.hacia}`)
+// Lo que se mide aquí es lo mismo que en la 027 y que en las consultas de
+// zonas: la integración del módulo comercial con el ERP está bien, y el ERP
+// no queda atado al módulo. La comprobación es la misma y vive en un solo
+// sitio, `ayuda-integracion.mjs`.
+await comprobarIntegracionComercial({ ok, mal }, query)
 
 // Las de la 027 siguen intactas.
 const c027 = await query(

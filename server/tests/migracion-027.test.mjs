@@ -15,6 +15,8 @@
  */
 
 import { CARPETA_PRUEBAS } from './carpeta-prueba.js'
+import { comprobarIntegracionComercial } from './ayuda-integracion.mjs'
+
 process.env.PGLITE_DIR = CARPETA_PRUEBAS
 
 const { query, one, closeDb } = await import('../src/db/client.js')
@@ -71,34 +73,20 @@ if (Number(idiomas.n) >= 8) ok(`${idiomas.n} idiomas disponibles`)
 else mal(`solo hay ${idiomas.n} idiomas`)
 
 // ═══════════════════════════════════════════════════════════════════════════
-titulo('2 · AISLAMIENTO: QUE NO HAYA TOCADO EL ERP')
+titulo('2 · INTEGRACIÓN CON EL ERP: QUE NO LO PUEDA TUMBAR')
 
+// Lo que de verdad importa es que el módulo no pueda tumbar al ERP. Lo que
+// ha cambiado es el SENTIDO de la comprobación, no su rigor: el módulo
+// comercial ya es PARTE del ERP (decisión de la dirección, 12-12-2026), así
+// que sus datos apuntan a propósito a los usuarios, los clientes y los
+// pedidos del ERP. Lo que no se admite es que esa integración sea una
+// atadura: el ERP tiene que poder seguir borrando sus filas y el módulo no
+// puede cascadear nada de lo que es del ERP.
 //
-// La comprobación que de verdad importa: que el módulo no pueda tumbar el ERP.
-// Si hay una clave foránea desde `com_*` hacia una tabla del ERP, el ERP
-// espera al módulo y un borrado del ERP puede fallar por culpa de un
-// comercial.
-//
-const fks = await query(`
-  SELECT tc.table_name AS desde, ccu.table_name AS hacia
-    FROM information_schema.table_constraints tc
-    JOIN information_schema.constraint_column_usage ccu
-      ON ccu.constraint_name = tc.constraint_name
-   WHERE tc.constraint_type = 'FOREIGN KEY'
-     AND tc.table_name LIKE 'com\\_%'`)
-
-const ERP = ['items', 'sales_orders', 'sales_order_lines', 'payments', 'stock_movements', 'lots', 'users', 'customers', 'audit_log']
-const fuera = fks.filter((f) => ERP.includes(f.hacia))
-if (fuera.length === 0) {
-  ok(`NINGUNA clave foránea desde com_* hacia el ERP (${fks.length} foreign keys, todas internas)`)
-} else {
-  for (const f of fuera) mal(`com_${f.desde} → ${f.hacia}: eso hace que el ERP espere al módulo`)
-}
-
-const superficie = await query('SELECT tabla, toca_erp, que_toca FROM com_superficie ORDER BY toca_erp DESC, tabla')
-const escrituras = superficie.filter((s) => s.toca_erp)
-ok(`la superficie declara ${superficie.length} tablas: ${escrituras.length} del ERP, todas de SOLO LECTURA`)
-for (const e of escrituras) console.log(`     ${e.tabla.padEnd(20)} ${e.que_toca}`)
+// La comprobación vive en `ayuda-integracion.mjs`, en un solo sitio, porque
+// estaba copiada en tres ficheros de prueba y ya se ha visto lo que pasa
+// cuando una de las copias se queda atrás.
+await comprobarIntegracionComercial({ ok, mal }, query)
 
 // Las tablas del ERP que existían antes deben seguir con las mismas columnas.
 const columnas = async (t) => (await query(
