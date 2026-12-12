@@ -31,11 +31,16 @@
 #      caduca: además trae copias automáticas y recuperación a un punto en el
 #      tiempo.
 #
-#   2. plan: starter en el servicio. Ese identificador ya no existe en el
-#      esquema de Render: los planes se llaman 0.5c-512mb, 1c-2g, 2c-4g…
-#      Aplicar este fichero tal cual habría fallado. No es un detalle de
-#      forma: un fichero de infraestructura que no se puede aplicar no es un
-#      fichero de infraestructura.
+#   2. postgresVersion: "15" en la base. Esa clave NO EXISTE en el esquema
+#      de Render: la que vale es postgresMajorVersion. Y una clave desconocida
+#      no da error —simplemente se ignora—, así que la base se creaba con la
+#      versión por defecto de Render en lugar de la que se pedía. Un fichero
+#      que parece estar describiendo algo y no lo describe no es un fichero de
+#      infraestructura.
+#
+#      (El plan: starter del servicio web sí era válido: es un alias antiguo
+#      del plan de 512 MB. Aquí se usa el identificador actual, 0.5c-512mb,
+#      por claridad.)
 #
 # ───────────────────────────────────────────────────────────────────────────
 #
