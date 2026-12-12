@@ -427,7 +427,13 @@ test('5 · Cada producción genera un lote PT único y propio del producto', asy
     const rs = await Promise.all([pedir(), pedir(), pedir()])
     const valores = rs.map((r) => Number(r.last_value))
     assert.equal(new Set(valores).size, 3, `dos procesos simultáneos repitieron número: ${valores}`)
-    assert.deepEqual(valores, [1, 2, 3], 'el contador no avanzó de uno en uno')
+    // EL ORDEN EN QUE LLEGAN LAS RESPUESTAS NO ES EL ORDEN EN QUE SE LANZARON.
+    // Con node-postgres, tres consultas lanzadas a la vez sobre la misma
+    // conexion contestan 1, 3, 2; con PGlite, 1, 2, 3. Es el driver, no el
+    // contador: lo que importa es que sean DISTINTOS y que no se salte
+    // ninguno, que es lo que garantiza el ON CONFLICT.
+    assert.deepEqual([...valores].sort((a, b) => a - b), [1, 2, 3],
+      'el contador no avanzó de uno en uno')
   })
 
   await t.test('c) el código ya usado no se puede volver a emitir', async () => {

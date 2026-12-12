@@ -257,6 +257,49 @@ escondido justo detrás del motor de pruebas. Mientras las pruebas se ejecuten
 con PGlite, este tipo de diferencias no se ven. Por eso la integración
 continua ahora corre la suite **contra PostgreSQL de verdad**.
 
+### 1.7 · La causa séptima: el orden de consumo de lotes no estaba determinado
+
+Esta salió al comparar los resultados de las pruebas con PGlite y con
+PostgreSQL de verdad: sobre **la misma base**, los dos motores consumían los
+lotes en distinto orden.
+
+**Lo que pasaba.** La vista `v_fefo_candidates` numera los lotes de un
+artículo así:
+
+```sql
+ROW_NUMBER() OVER (PARTITION BY l.item_id
+                   ORDER BY l.expiry_date NULLS LAST, l.received_at)
+```
+
+Ese `received_at` es `DEFAULT now()`, y `now()` es la marca de tiempo de la
+**transacción**, no la del reloj: todos los lotes que entran en la misma
+transacción tienen **el mismo** `received_at`.
+
+Y sin desempate, el orden de los lotes empatados no está determinado. No es
+que unas veces salga bien y otras mal: es que **PostgreSQL y PGlite los
+ordenan de forma distinta**, y dentro de PostgreSQL el orden puede cambiar
+después de un VACUUM o de un plan de consulta distinto.
+
+**Por qué importa.** `priority` **es** el orden de consumo: la vista decide
+qué lote se gasta primero. Si ese orden cambia, cambian:
+
+- el número de salidas que se pueden servir con el stock que hay (seis o dos,
+  según el día);
+- el lote que sale agotado en el mensaje de error;
+- el libro de movimientos, y con él la trazabilidad.
+
+**Cómo se ha corregido.** Con una migración nueva, la **080**, que añade el
+desempate final por identificador de lote. El orden deja de depender del
+motor, del plan o de un VACUUM.
+
+Para los lotes con la misma caducidad y la misma entrada, el orden por `id` es
+tan arbitrario como el que había; lo que cambia es que **ahora es siempre el
+mismo**, que es lo que necesita un libro de existencias.
+
+**La migración es nueva, y no un cambio en la 007.** Las migraciones aplicadas
+son inmutables y el migrador comprueba el checksum: se corrige con una
+migración nueva, que es la norma del proyecto.
+
 ## 2 · ESTADO DE LA ANTIGUA BASE DE DATOS
 
 | Dato | Valor |
@@ -408,6 +451,7 @@ orden, de mejor a peor:
 | `server/tests/*.mjs`, `server/arrancar.mjs`, `server/seed-demo.mjs` y compañía | Rutas **relativas al repositorio** | En un clon limpio, nueve pruebas y cuatro herramientas no arrancaban |
 | `server/tests/clientes-pantalla.test.mjs`, `comerciales-edicion.test.mjs` | Si falta Puppeteer, la prueba **se salta y lo dice** | Antes reventaban con «Cannot find module», que no explica nada |
 | `server/src/db/client.js` | Los enteros de 8 bytes (`COUNT(*)`, sumas) se leen como **numero** y no como texto | En PostgreSQL de verdad salian como texto, y la API contestaba el numero de cobros como texto. El dinero (`NUMERIC`) se sigue leyendo como texto, para no perder decimales |
+| `db/migrations/080_fefo_deterministico.sql` | **Migración nueva**: el FEFO desempata por identificador de lote | `received_at` es `DEFAULT now()`, o sea la marca de la transacción: los lotes entrados juntos empataban y el orden de consumo no estaba determinado. Dos motores los ordenaban distinto, sobre la misma base |
 ### 4.2 · Infraestructura nueva
 
 | Archivo | Qué es |
