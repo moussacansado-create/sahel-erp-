@@ -11,7 +11,29 @@
 // Compartían `./.pgdata` con el servidor de demostración, y `baseDePrueba()`
 // hace DROP SCHEMA. Bastaba con lanzar la suite para borrar los datos de trabajo
 // y encontrarse un login que no funciona, sin explicación aparente.
-process.env.PGLITE_DIR = process.env.PGLITE_TEST_DIR || './.pgdata-test'
+// Cada proceso de prueba usa SU PROPIA base, en una carpeta propia.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// POR QUÉ NO SE COMPARTE UNA SOLA CARPETA
+//
+// Antes todas las pruebas compartían `./.pgdata-test`, y `baseDePrueba()` hace
+// DROP SCHEMA. PGlite guarda en caché los OIDs de los tipos del esquema que
+// acaba de borrar: la siguiente consulta que use uno de ellos revienta con
+// «cache lookup failed for type 311724», y el fichero de base se queda tan
+// tocado que las pruebas siguientes fallan con errores que no tienen nada
+// que ver con lo que están probando.
+//
+// No es un problema de las pruebas: es de que compartan el mismo fichero.
+// Con una carpeta por proceso, cada prueba monta su base desde cero, no pisa
+// a nadie y se puede correr en cualquier orden.
+//
+// La carpeta se borra al terminar, para que no se acumulen.
+const CARPETA_PRUEBAS = process.env.PGLITE_TEST_DIR || `./.pgdata-test-${process.pid}`
+process.env.PGLITE_DIR = CARPETA_PRUEBAS
+process.on('exit', () => {
+  try { rmSync(CARPETA_PRUEBAS, { recursive: true, force: true }) } catch { /* da igual */ }
+})
 
 // La clave de las pruebas, aqui y no en cada test.
 //
@@ -28,6 +50,8 @@ const CLAVE_PRUEBAS = 'clave-de-pruebas-interfaz-suficientemente-larga-123456789
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
   process.env.JWT_SECRET = CLAVE_PRUEBAS
 }
+
+import { rmSync } from 'node:fs'
 
 const { PGlite } = await import('@electric-sql/pglite')
 import { query, one, transaction, closeDb, getDb, exec } from '../src/db/client.js'
