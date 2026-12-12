@@ -18,10 +18,11 @@
 #
 # QUE PRUEBAS SE QUEDAN FUERA, Y POR QUE
 #
-#   · comisiones.test.mjs — prueba de extremo a extremo contra el SERVICIO
-#     PUBLICO, con un usuario y una clave de verdad (TEST_PASS). No se puede
-#     ejecutar en la integracion continua: no hay ni servicio ni credenciales.
-#     Se ejecuta a mano, cuando el ERP esta en marcha.
+#   · comisiones.test.mjs y comisiones-ui.test.mjs — pruebas de extremo a
+#     extremo contra el SERVICIO PUBLICO, con un usuario y una clave de verdad
+#     (TEST_PASS). No se pueden ejecutar en la integracion continua: no hay ni
+#     servicio ni credenciales. Se ejecutan a mano, cuando el ERP esta en
+#     marcha.
 #
 # Las de navegador se saltan solas si no esta puppeteer instalado, y lo dicen.
 #
@@ -41,7 +42,7 @@ for f in server/tests/*.test.js server/tests/*.test.mjs; do
   [ -e "$f" ] || continue
   nombre=$(basename "$f")
   case "$nombre" in
-    comisiones.test.mjs) continue ;;
+    comisiones.test.mjs|comisiones-ui.test.mjs) continue ;;
   esac
 
   log="$CARPETA/$nombre.log"

@@ -12,6 +12,9 @@
  * La diferencia está solo en el driver; el SQL es idéntico, que es el punto.
  */
 
+import os from 'node:os'
+import path from 'node:path'
+
 let db = null
 
 /**
@@ -93,7 +96,7 @@ export async function getDb() {
         return pool
       }
       const { PGlite } = await import('@electric-sql/pglite')
-      return PGlite.create({ dataDir: process.env.PGLITE_DIR || './.pgdata' })
+      return PGlite.create({ dataDir: carpetaPGlite() })
     })()
   }
 
@@ -105,6 +108,25 @@ export async function getDb() {
     dbAbriendo = null
   }
   return db
+}
+
+/**
+ * Donde esta la base de PGlite cuando nadie lo dice.
+ *
+ * En DESARROLLO, la carpeta del proyecto ('./.pgdata'), para que los datos
+ * sobrevivan a un reinicio del proceso.
+ *
+ * En PRUEBAS, una carpeta PROPIA de cada proceso, en el disco local. La del
+ * repositorio puede estar en un NFS sin bloqueo, y LevelDB -que es donde
+ * PGlite guarda la base- se corrompe sin avisar; y ademas la comparten
+ * varios procesos, que se pisan la base unos a otros.
+ */
+function carpetaPGlite() {
+  if (process.env.PGLITE_DIR) return process.env.PGLITE_DIR
+  if (process.env.NODE_ENV === 'test') {
+    return path.join(os.tmpdir(), 'sahel-prueba-' + process.pid)
+  }
+  return './.pgdata'
 }
 
 /** Cierra la conexión. Se usa al apagar y entre pruebas. */

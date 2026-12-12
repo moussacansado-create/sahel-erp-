@@ -131,8 +131,25 @@ let AGUA, SURF, TINTA, BOTELLA, LAVAVAJILLAS, RECETA, PRODUCCION, LOTE_PT
   comprobar('La producción se ejecuta', p.status === 201, `${p.status} ${p.body.error || ''}`)
   PRODUCCION = p.body.produccion
   LOTE_PT = p.body.lote
-  comprobar('Crea un lote de producto terminado con prefijo PT-',
-    LOTE_PT?.code?.startsWith('PT-'), LOTE_PT?.code)
+  // EL PREFIJO DEL LOTE NO ES SIEMPRE «PT-»
+  //
+  // Las series de numeracion son CONFIGURACION, no una constante: la
+  // migracion 056 siembra una serie por producto («LAV» para el lavavajillas,
+  // «DES» para el desinfectante) y, desde la 058, el codigo lleva el ano:
+  // PREFIJO-ANO-CONTADOR.
+  //
+  // Esta prueba pedia «PT-», que era el formato de antes de que existieran las
+  // series, y por eso fallaba desde que se configuraron. Lo que importa es que
+  // el lote siga la serie que tiene SU producto.
+  const serie = await one(
+    `SELECT prefijo, con_anio FROM config_series WHERE clase='PRODUCTO' AND nombre=$1`,
+    [LAVAVAJILLAS.name])
+  const prefijoEsperado = serie
+    ? (serie.con_anio ? `${serie.prefijo}-${new Date().getFullYear()}-` : `${serie.prefijo}-`)
+    : ''
+  comprobar('Crea un lote de producto terminado con el prefijo de SU serie',
+    !!serie && !!LOTE_PT?.code?.startsWith(prefijoEsperado),
+    `${LOTE_PT?.code} (serie ${serie?.prefijo ?? 'sin serie'})`)
   comprobar('Con la cantidad exacta pedida', Number(LOTE_PT?.qty_available) === 500, `${LOTE_PT?.qty_available}`)
   comprobar('Y ese lote tiene fecha de caducidad calculada (vida útil 365 días)',
     !!LOTE_PT?.expiry_date, 'sin caducidad')
@@ -253,9 +270,15 @@ seccion('3. Un lote, un solo sistema')
     `SELECT COUNT(*) c FROM lots WHERE lot_kind = 'FINISHED_GOOD' AND production_id IS NULL`)
   comprobar('Ningún lote de producto terminado existe sin su producción', Number(sinLot[0].c) === 0)
 
-  // No hay tabla de lotes paralela.
+  // No hay tabla de lotes PARALELA.
+  //
+  // `lot_etiquetas` no lo es: es la cola de etiquetas de almacen que se
+  // imprimen para los lotes (migracion 055). Lo que se busca es que no exista
+  // una SEGUNDA tabla de lotes, que seria la senal de haber montado el
+  // catalogo dos veces.
   const tab = await query("SELECT tablename FROM pg_tables WHERE schemaname='public'")
-  const paralelas = tab.map((t) => t.tablename).filter((n) => /lot/i.test(n) && n !== 'lots')
+  const paralelas = tab.map((t) => t.tablename)
+    .filter((n) => /lot/i.test(n) && n !== 'lots' && n !== 'lot_etiquetas')
   comprobar('Solo existe UNA tabla de lotes', paralelas.length === 0, `además: ${paralelas.join(', ')}`)
 }
 

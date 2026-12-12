@@ -20,10 +20,29 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
+import { existsSync } from 'node:fs'
 
 const require = createRequire(import.meta.url)
 const aqui = path.dirname(fileURLToPath(import.meta.url))
-const puppeteer = require(path.join(aqui, 'tools', 'node_modules', 'puppeteer'))
+const rutaPuppeteer = path.join(aqui, 'tools', 'node_modules', 'puppeteer')
+
+// PUPPETEER ES OPCIONAL
+//
+// Esta prueba abre un navegador de verdad. Puppeteer no viene con el proyecto
+// -pesa mucho y no hace falta para el ERP-, asi que se instala aparte:
+//
+//   npm --prefix server/tests/tools i puppeteer
+//
+// Si no esta, la prueba se salta Y LO DICE. Antes reventaba con un
+// «Cannot find module» que no explica nada.
+if (!existsSync(rutaPuppeteer)) {
+  console.log('')
+  console.log('  ⚠  SALTADA: falta puppeteer en server/tests/tools/')
+  console.log('     npm --prefix server/tests/tools i puppeteer')
+  console.log('')
+  process.exit(0)
+}
+const puppeteer = require(rutaPuppeteer)
 
 // Servidor PROPIO sobre la base de pruebas.
 //

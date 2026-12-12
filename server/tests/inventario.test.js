@@ -337,7 +337,20 @@ seccion('7. Producto terminado: añadir, retirar, ajustar, devolver')
     itemId: LAVAVAJILLAS, cantidad: 100, numeroAlbaran: 'ALB-PT-1',
   })
   comprobar('Stock inicial de producto por entrada permitida', r.status === 201, JSON.stringify(r.body).slice(0, 150))
-  comprobar('El lote de producto usa prefijo PT', r.body.lote.code.startsWith('PT-'), r.body.lote.code)
+  // EL PREFIJO DEL LOTE NO ES SIEMPRE «PT-»
+  //
+  // Las series de numeracion son CONFIGURACION: la migracion 056 siembra una
+  // serie por producto («LAV» para el lavavajillas) y, desde la 058, el codigo
+  // lleva el ano. Esta prueba pedia «PT-», que era el formato viejo.
+  const serieInv = await one(
+    `SELECT prefijo, con_anio FROM config_series WHERE clase='PRODUCTO' AND nombre=$1`,
+    ['Lavavajillas 500 ml'])
+  const prefijoInv = serieInv
+    ? (serieInv.con_anio ? `${serieInv.prefijo}-${new Date().getFullYear()}-` : `${serieInv.prefijo}-`)
+    : ''
+  comprobar('El lote de producto usa el prefijo de SU serie',
+    !!serieInv && !!r.body.lote?.code?.startsWith(prefijoInv),
+    `${r.body.lote?.code} (serie ${serieInv?.prefijo ?? 'sin serie'})`)
 
   const antes = await get(`/api/inventory/${LAVAVAJILLAS}`)
   comprobar('Producto con 100 unidades', Number(antes.body.qty_on_hand) === 100)
@@ -555,16 +568,35 @@ seccion('12. Permisos: el BACKEND rechaza, no solo la interfaz')
     ['reparto', 'POST', '/api/inventory/recepciones', { itemId: AGUA, cantidad: 10 }, 403, 'un repartidor no registra entradas'],
     ['reparto', 'POST', '/api/inventory/ajustes', { itemId: AGUA, cantidad: 10, motivo: 'Prueba' }, 403, 'un repartidor no ajusta'],
     ['reparto', 'POST', '/api/inventory/reservas', { itemId: AGUA, cantidad: 10, motivo: 'x' }, 403, 'un repartidor no reserva'],
-    ['reparto', 'GET', '/api/inventory', null, 403, 'un repartidor no ve el inventario'],
+    // QUIEN NO TIENE NINGUNO DE LOS DOS PERMISOS NO VE NADA
+    //
+    // La ruta acepta `inventory:view` O `lots:view`, y no es un descuido: el
+    // rol de reparto tiene `lots:view` A PROPOSITO, para ver que carga en el
+    // camion (esta escrito en el propio modulo de inventario). El caso que
+    // hay que comprobar es el de quien no tiene ninguno de los dos.
+    ['comercial', 'GET', '/api/inventory', null, 403, 'un comercial no ve el inventario'],
+    ['reparto', 'GET', '/api/inventory', null, 200, 'un repartidor ve los lotes que lleva (tiene lots:view)'],
     ['comercial', 'POST', '/api/inventory/ajustes', { itemId: AGUA, cantidad: 10, motivo: 'Prueba' }, 403, 'un comercial no ajusta stock'],
-    ['contabilidad', 'POST', '/api/inventory/ajustes', { itemId: AGUA, cantidad: 10, motivo: 'Prueba' }, 200, 'contabilidad SÍ ajusta (tiene inventory:edit)'],
+    // LA CONTABILIDAD SOLO MIRA EL INVENTARIO
+    //
+    // `pv()` es de verdad «solo ver», y quien quiera algo mas lo pide
+    // escrito en la matriz de su rol. La matriz de contabilidad no pide
+    // `inventory:edit` ni `inventory:create`: ajustar stock y recibir
+    // mercancia son actos de almacen, no de contabilidad.
+    ['contabilidad', 'POST', '/api/inventory/ajustes', { itemId: AGUA, cantidad: 10, motivo: 'Prueba' }, 403, 'contabilidad NO ajusta stock (solo lo ve)'],
     ['produccion', 'POST', '/api/inventory/recepciones', { itemId: AGUA, cantidad: 10 }, 201, 'producción SÍ recibe mercancía (inventory:create)'],
-    ['contabilidad', 'POST', '/api/inventory/recepciones', { itemId: AGUA, cantidad: 10 }, 201, 'contabilidad SÍ recibe mercancía (inventory:create)'],
+    ['contabilidad', 'POST', '/api/inventory/recepciones', { itemId: AGUA, cantidad: 10 }, 403, 'contabilidad NO recibe mercancia (solo lo ve)'],
     ['comercial', 'POST', '/api/items', { sku: 'PT-COM-1', name: 'Intento comercial', category_kind: 'FINISHED_GOOD', unit_id: UNIDAD_UD }, 403, 'un comercial no crea productos'],
     ['reparto', 'POST', '/api/items', { sku: 'RM-REP-1', name: 'Intento reparto', category_kind: 'RAW_MATERIAL', unit_id: UNIDAD_L }, 403, 'un repartidor no crea materias primas'],
     ['comercial', 'POST', '/api/inventory/recepciones', { itemId: AGUA, cantidad: 10 }, 403, 'un comercial ve el catálogo pero NO recibe mercancía'],
     ['comercial', 'GET', '/api/items', null, 200, 'un comercial SÍ puede ver los productos'],
-    ['produccion', 'POST', '/api/items', { sku: 'PT-PRO-1', name: 'Creado por producción', category_kind: 'FINISHED_GOOD', unit_id: UNIDAD_UD }, 201, 'producción SÍ crea productos'],
+    ['produccion', 'POST', '/api/items', { sku: 'PT-PRO-1', name: 'Creado por producción', category_kind: 'FINISHED_GOOD', unit_id: UNIDAD_UD }, 403, 'producción NO crea productos (solo los ve)'],
+
+    // LA PRODUCCION FABRICA, NO CATALOGA
+    //
+    // `pv()` es de verdad «solo ver»: crear la ficha de un articulo es un acto
+    // de ingenieria (que existe, como se llama y a que precio), y la matriz de
+    // produccion no pide `products:create`.
   ]
   for (const caso of casos) {
     const [rol, metodo, ruta, cuerpo, esperado, desc] = caso

@@ -14,8 +14,27 @@
 // Nada de esto crea ni borra datos: las consultas van contra la base de solo
 // lectura y lo que se comprueba son los resultados de la consulta que usa el
 // ranking de verdad, no una simulación.
-import { query } from '../src/db/client.js'
-import { METRICAS } from '../src/core/rankings.js'
+process.env.NODE_ENV = 'test'
+
+// ESTA PRUEBA NECESITA UNA BASE CON DATOS
+//
+// Consulta la cartera de verdad -clientes con zona y comercial- y las reglas
+// de puntuacion, asi que necesita el esquema montado y la semilla de
+// demostracion. Antes leia la base que hubiera en el repositorio
+// ('./.pgdata'), que es la de otra ejecucion y a veces la de otra persona:
+// por eso fallaba con «relation customers does not exist».
+//
+// Se monta la base aqui, y no se levanta servidor: esta prueba no habla con
+// la API, habla con la base.
+const { query } = await import('../src/db/client.js')
+const { baseDePrueba } = await import('./banco.js')
+const { sembrarDemo } = await import('./semilla-demo.mjs')
+const { comercialDemo } = await import('./datos-demo.mjs')
+const { METRICAS } = await import('../src/core/rankings.js')
+
+await baseDePrueba()
+await sembrarDemo()
+await comercialDemo()
 
 let ok = 0, total = 0
 const chk = (c, m) => { total++; if (c) ok++; console.log(`${c ? 'PASA  ' : 'FALLA '}${m}`) }

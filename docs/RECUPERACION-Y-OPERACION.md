@@ -394,6 +394,25 @@ Un `git push` a `main` despliega. Las migraciones se aplican **antes** de que
 arranque la versión nueva (`preDeployCommand`): si una migración falla, el
 despliegue se detiene y la versión anterior sigue en pie.
 
+### Probar antes de desplegar
+
+La suite entera, en orden, con el recuento al final y el log de cada prueba:
+
+```bash
+bash infra/ejecutar-suite.sh
+```
+
+Contra PostgreSQL de verdad —que es lo que se despliega—:
+
+```bash
+createdb sahel_prueba_local
+DATABASE_URL_PRUEBAS=postgresql://usuario:clave@127.0.0.1:5432/sahel_prueba_local \
+  bash infra/ejecutar-suite.sh
+```
+
+El nombre de la base tiene que contener «prueba» o «test»: la suite **vacía**
+la base que usa, y el arnés se niega a arrancar si el nombre no lo dice.
+
 ### Volver atrás
 
 Cada versión desplegada está en el historial de Render y se puede volver a ella:

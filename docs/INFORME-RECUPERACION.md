@@ -37,6 +37,14 @@ Render al crearla—. Al arreglarlo aparecieron otros dos, uno de ellos
 funcional: **el rol de Contabilidad no podía registrar compras**. Solo el
 administrador podía.
 
+**Al probar, apareció un quinto defecto, y este era de verdad.** La aplicación
+abría la base **dos veces a la vez**: el instalador y el sondeo de
+sincronización. Con PostgreSQL de verdad eso no rompe nada; con el motor que
+usan las pruebas sí, y por eso la suite se caía de forma aleatoria con un
+error que mentía: `relation "schema_migrations" does not exist`. Está
+corregido (apartado 1.5), y la integración continua ahora corre la suite contra
+**PostgreSQL de verdad**, que es lo que se despliega.
+
 **La infraestructura de producción está escrita y probada:** planes de pago, la
 base sin caducidad, copia diaria que sale de Render, simulacro de restauración
 semanal con la cuenta de filas tabla por tabla, salud que mira la base, reinicio
