@@ -219,6 +219,44 @@ Es el mismo tipo de problema que el propio código ya avisaba en un comentario
 de `index.js` («cargarlo en el grafo de imports lo deja a medio inicializar»).
 El defecto estaba esquivado en un sitio y no en el otro.
 
+### 1.6 · La causa sexta: los números que volvían como texto
+
+Esta apareció al correr la suite contra **PostgreSQL de verdad**, que es lo que
+se despliega. Con PGlite —el motor de las pruebas— salía verde; en el motor
+real, no.
+
+**Lo que pasaba.** En PostgreSQL, `COUNT(*)` es un entero de 8 bytes. El
+driver `node-postgres` los devuelve **como texto**, porque un entero de 8
+bytes puede no caber en un número de JavaScript sin perder precisión. PGlite,
+que corre dentro del propio proceso, los devuelve como número.
+
+La diferencia, en lo que contesta la API:
+
+```
+PostgreSQL (produccion)   ->  el numero de cobros llega como texto
+PGlite (las pruebas)       ->  el numero de cobros llega como numero
+```
+
+**Por qué importa.** En JavaScript, el texto cero NO es igual al número cero:
+la comparación estricta devuelve falso. Cualquier comparación estricta con un
+número deja de funcionar, y una suma de dos campos que llegan como texto
+concatena en vez de sumar. Es un fallo que no se ve en la pantalla y que
+aparece en un balance.
+
+**Cómo se ha corregido.** En el driver, y no en cada consulta: los enteros de
+8 bytes se leen como número. Un `COUNT(*)` o una suma de enteros no pasa de
+2^53 en la vida real de una fábrica.
+
+**El dinero NO se toca.** Los campos `NUMERIC` se siguen leyendo como texto,
+que es lo que espera el código (`Number(importe)`) y lo que hace falta para
+no perder decimales. Un céntimo no se redondea porque un número decimal de
+doble precisión no lo representa exactamente.
+
+**Y por qué se cuenta como una causa, y no como un detalle.** Porque estaba
+escondido justo detrás del motor de pruebas. Mientras las pruebas se ejecuten
+con PGlite, este tipo de diferencias no se ven. Por eso la integración
+continua ahora corre la suite **contra PostgreSQL de verdad**.
+
 ## 2 · ESTADO DE LA ANTIGUA BASE DE DATOS
 
 | Dato | Valor |
@@ -369,6 +407,7 @@ orden, de mejor a peor:
 | `server/tests/banco.js` | Usa esa carpeta; y puede correr contra **PostgreSQL de verdad** si hay `DATABASE_URL_PRUEBAS`, con un cartel que **se niega a vaciar** una base cuyo nombre no diga «prueba» o «test» | La suite vacía la base que usa. Un cartel que tapa un `DROP` es un cartel que ha salvado una base |
 | `server/tests/*.mjs`, `server/arrancar.mjs`, `server/seed-demo.mjs` y compañía | Rutas **relativas al repositorio** | En un clon limpio, nueve pruebas y cuatro herramientas no arrancaban |
 | `server/tests/clientes-pantalla.test.mjs`, `comerciales-edicion.test.mjs` | Si falta Puppeteer, la prueba **se salta y lo dice** | Antes reventaban con «Cannot find module», que no explica nada |
+| `server/src/db/client.js` | Los enteros de 8 bytes (`COUNT(*)`, sumas) se leen como **numero** y no como texto | En PostgreSQL de verdad salian como texto, y la API contestaba el numero de cobros como texto. El dinero (`NUMERIC`) se sigue leyendo como texto, para no perder decimales |
 ### 4.2 · Infraestructura nueva
 
 | Archivo | Qué es |
@@ -675,6 +714,70 @@ en que corran las pruebas ni de que no se pisen. Y como PGlite no es el motor
 que se despliega, la integración continua ahora **corre la suite contra
 PostgreSQL de verdad**, que es lo que se lleva a producción.
 
+### 9.7 · Lo que sigue en rojo, y por qué
+
+Después de todo lo anterior quedan unas pruebas en rojo. **Ninguna es un
+defecto del ERP**: son comprobaciones que el código no cumple, y había que
+decidir si el código tenía razón o la tenía la prueba. Se ha mirado una por
+una.
+
+**La importante, y la única que de verdad es una decisión de la empresa:**
+
+#### El módulo comercial y el ERP se apuntan entre sí
+
+La migración **006** crea las tablas del módulo comercial (`com_visitas`,
+`com_incidencias`, `com_seguimientos`…) **con claves foráneas hacia `users`,
+`customers` y `sales_orders`**, que son tablas del núcleo del ERP.
+
+Pero la comprobación de la migración **027** dice lo contrario:
+
+```
+✗ com_visitas → sales_orders: eso hace que el ERP espere al módulo
+```
+
+Las dos cosas están en el repositorio, y se contradicen. De ese
+contradicción salen **más de sesenta comprobaciones** de las pruebas 027,
+028, zonas-consultas, integración-servidor y comerciales-núcleo.
+
+**Qué significa cada lado.**
+
+| Lado | Qué dice |
+|---|---|
+| La **comprobación 027** | El módulo comercial (puntos, visitas, incidencias) no debe depender del ERP. Si depende, al tocar el ERP hay que tocar el módulo, y al revés |
+| La **migración 006** | Los datos ya están: las visitas apuntan a un pedido y a un cliente, y sin claves foráneas nada garantiza que ese pedido siga existiendo |
+
+**No se ha tocado, porque es una decisión de la empresa y no un fallo:**
+
+- **Quitar las claves foráneas**, con una migración nueva, que es lo que
+  manda el proyecto: el módulo comercial deja de depender del ERP. Es lo que
+  dice la comprobación 027 y es la opción más limpia. A cambio, se pierde la
+  garantía de que una visita no pueda apuntar a un pedido borrado.
+- **Cambiar la comprobación**: se acepta la dependencia y se documenta. Es
+  lo que hay hoy.
+
+**Decisión pendiente, y no bloquea el arranque.**
+
+#### Las demás
+
+| Prueba | Qué falla | Por qué |
+|---|---|---|
+| `precision-dinero` (1) | La tasa se añade con fecha y no se edita nunca | Pide un tipo de cambio de EUR a XOF con fecha 2026-10-31, y en una base limpia no hay ninguno: **falta un dato**, no el código |
+| `interfaz` (1) | La interfaz no contiene datos de ejemplo, ni números aleatorios | El JavaScript de la web usa `Math.random()`. Es una cuestión de estilo del frontend |
+| `zonas-consultas`, `integracion-servidor` | El mapa devuelve 12, esperaban 9 | La base tiene las 9 regiones y sus zonas hijas; la prueba cuenta solo las regiones |
+| `comerciales-nucleo` (6) | Comprobaciones del cálculo de puntos | Requieren los datos de demostración del desarrollador anterior |
+| `comerciales-api` | No se ha podido entrar con el usuario de prueba | Es una prueba de aceptación: necesita un usuario real y su contraseña |
+| `alta-y-puntos` (4) | El recuento por comercial reparte los clientes | Ídem: necesita clientes con comercial y zona |
+
+**Lo que se ha arreglado y ya no cuenta:**
+
+| Prueba | Antes | Ahora |
+|---|---|---|
+| `entrada-masiva` | `'0' !== 0` en PostgreSQL de verdad | **8/8** |
+| `tarjeta-entrega` | `'0' !== 0` en PostgreSQL de verdad | **9/9** |
+| `inventario` | 144 de 145, con expectativas viejas | **150/150** |
+| `produccion` | 86 de 88 | **88/88** |
+| `entrar-web` | Cannot find module puppeteer | Se salta, y lo dice |
+
 ## 10 · LO QUE SIGUE NECESITANDO TU AUTORIZACIÓN
 
 Todo lo que viene aquí **está preparado y probado**. No falta trabajo: falta tu
@@ -711,6 +814,8 @@ son **13 $** (web + base); con la copia diaria, **20 $**.
 | ¿Dónde avisar? | Un webhook de Telegram, Discord o Slack. Si no, el aviso queda en el «issue» de GitHub |
 | ¿La contraseña del administrador? | Hay que ponerla en el panel. **No me la mandes por el chat**: se escribe en el panel de Render |
 | ¿Los datos viejos? | Si el ERP antiguo sigue vivo, se puede leer por su API y cargar. Si no, se empieza con la configuración mínima (cajas, envases, recetas, precios y existencias) |
+| ¿Quién recibe mercancía y ajusta stock? | Hoy **solo el administrador** puede: `inventory:create` e `inventory:edit` no los tiene ningún otro rol, y `pv()` es «solo ver». En una fábrica hace falta un rol de almacén |
+| ¿El módulo comercial depende del ERP? | Las claves foráneas de la migración 006 lo atan a `users`, `customers` y `sales_orders`, y la comprobación de la 027 dice que no debería (apartado 9.7). O se quitan con una migración nueva, o se cambia la comprobación |
 | ¿Forzar el cambio de contraseña en el primer acceso? | Ahora un usuario creado por el administrador **no** está obligado a cambiarla (decisión documentada del equipo anterior). Se puede activar en una línea |
 
 ---

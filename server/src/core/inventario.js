@@ -528,7 +528,7 @@ export async function lotesDe(itemId, { incluirAgotados = true } = {}) {
        FROM lots l JOIN units u ON u.id = l.unit_id
       WHERE l.item_id = $1
         ${incluirAgotados ? '' : "AND l.qty_available > 0 AND l.status = 'ACTIVE'"}
-      ORDER BY l.expiry_date NULLS LAST, l.received_at DESC`,
+      ORDER BY l.expiry_date NULLS LAST, l.received_at DESC, l.id`,
     [itemId],
   )
 }

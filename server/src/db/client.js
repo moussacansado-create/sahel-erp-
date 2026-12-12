@@ -63,7 +63,27 @@ export async function getDb() {
     dbAbriendo = (async () => {
       const url = process.env.DATABASE_URL
       if (url) {
-        const { Pool } = await import('pg')
+        const { Pool, types } = await import('pg')
+
+        // LOS ENTEROS GRANDES VIENEN COMO TEXTO, Y ESO NO SE VE EN LAS PRUEBAS
+        //
+        // node-postgres devuelve los `bigint` (int8) como TEXTO, y un
+        // `COUNT(*)` es un bigint. Con PGlite salen como numero.
+        //
+        // La diferencia no se ve en las pruebas -que se ejecutan con PGlite- y
+        // sale en produccion: la API contestaria el numero de cobros como
+        // texto en vez de como numero, y cualquier comparacion con `=== 0`
+        // dejaria de funcionar sin avisar.
+        //
+        // Se arregla aqui, y no en cada consulta, para que el motor se
+        // comporte IGUAL en las pruebas y en produccion. Un COUNT o una suma
+        // de enteros no pasa de 2^53 en la vida real de una fabrica.
+        //
+        // EL DINERO NO SE TOCA. `numeric` se sigue leyendo como texto, que es
+        // lo que espera el codigo (`Number(importe)`) y lo que hace falta para
+        // no perder decimales.
+        types.setTypeParser(20, (v) => (v === null ? null : Number(v)))
+
         const pool = new Pool({
           connectionString: url,
           ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
