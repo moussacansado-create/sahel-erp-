@@ -467,6 +467,14 @@ orden, de mejor a peor:
 | `server/src/core/comerciales.js` | Al dar de alta un comercial que ya tiene ficha **con otra zona**, la zona anterior deja de ser principal | El índice `uniq_comercial_zona_principal` rechazaba el alta con un 409 «ya existe un registro con esos datos», sin decir qué choca |
 | `server/arrancar.mjs` | `SAHEL_BD_EXTERNA=1` permite levantar el servidor contra la base del entorno | La prueba de la API del módulo comercial levantaba el servidor contra **otra base** que la del proceso que preparaba los datos |
 | `web/js/api.js` | Las claves de idempotencia ya no usan `Math.random()`, sino un contador y la hora | En la interfaz, un número aleatorio es casi siempre una maqueta. Aquí no lo era, pero la prueba tiene razón en prohibitirlo |
+| `server/src/db/instalar.js` | `realinearSecuencias()` reescrito: pregunta al catálogo (`pg_class`/`pg_attribute`) en vez de a `information_schema`, y `setval` se hace fila a fila | La función que preparaba el despliegue **se caía con código 1**: `pg_get_serial_sequence(...)` lanza un error cuando la relación no tiene esa columna, y `schema_migrations` no tiene `id`. Con `preDeployCommand` fallando, Render no levanta la versión nueva (apartado 9.8) |
+| `db/migrations/081_rol_almacen.sql` *(nueva)* | El rol `ALMACEN`: ver existencias, lotes y catálogo; registrar recepciones; hacer ajustes. Diez permisos exactos, nada más | «Recepción de mercancía y ajustes de stock: ADMIN y responsables de almacén expresamente autorizados, con registro de cada movimiento» |
+| `server/src/db/semillas.js` | El rol `ALMACEN` en la matriz y en los nombres | Que una instalación desde cero salga igual que una ya montada |
+| `db/migrations/082_com_perfiles_anclaje.sql` *(nueva)* | `com_perfiles.user_id` con clave foránea a `users.id`, borrado `RESTRICT`. Y `com_superficie` al día | El catálogo de comerciales no estaba anclado a su usuario: había comerciales fantasma y huérfanos (apartado 9.8) |
+| `server/src/core/codigos.js` | `prefijoDeLoteValido()` y `deducirPrefijoDeLote()`; y el error de serie y el de prefijo, con `estado` y código | El prefijo del lote se deducía sin mirar que el CHECK de la base exige letra al principio: un SKU como «ALM-001» impedía **recibir mercancía** (apartado 9.8) |
+| `server/src/modules/catalogo/rutas.js` | El alta usa **la misma** deducción que la numeración, y **avisa** en el momento si el SKU no da serie | Dos copias de la misma lógica, que se podían apartar; y el error se descubría tres pantallas después, al meter stock |
+| `server/tests/ayuda-integracion.mjs` *(nuevo)* | La comprobación de cómo vive el módulo comercial dentro del ERP, en un solo sitio | Estaba copiada en tres ficheros de prueba, y ya se había visto lo que pasa cuando una de las copias se queda atrás |
+| `server/tests/migracion-027.test.mjs`, `migracion-028.test.mjs`, `zonas-consultas.test.mjs` | Usan esa comprobación compartida | «Mantener el módulo comercial integrado con el ERP»: la comprobación ya no mide la distancia entre el módulo y el ERP, sino si la integración es correcta |
 ### 4.2 · Infraestructura nueva
 
 | Archivo | Qué es |
@@ -485,6 +493,8 @@ orden, de mejor a peor:
 | `package.json` | Los comandos que faltaban: `instalar`, `crear-admin`, `test:instalador` |
 
 ### 4.3 · Documentación
+| `server/tests/rol-almacen.test.js` *(nuevo)* | La prueba de regresión del rol de almacén: la matriz exacta, que puede recibir y ajustar con registro de cada movimiento, y que no puede tocar nada más |
+| `server/tests/prefijo-lote.test.js` *(nuevo)* | La prueba de regresión del prefijo de lote: la deducción, la recepción con un SKU mal elegido, el aviso del alta y el error con código |
 
 | Archivo | Qué es |
 |---|---|
@@ -721,16 +731,16 @@ AVISO: se ha perdido una conexión con la base de datos: terminating connection 
 ### 9.4 · La suite entera
 
 **La suite completa, en orden, contra PostgreSQL de verdad** —que es el motor
-que se despliega— da **43 de 46 ficheros de prueba sin un solo fallo**: 1121
-comprobaciones correctas y 48 fallidas. **Las 48 son el mismo asunto, repetido
-en tres ficheros**: la contradicción entre la migración 006 y la comprobación
-027, que es una decisión de la empresa y no un defecto del ERP (apartado 9.7).
+que se despliega— da **48 de 48 ficheros de prueba sin un solo fallo**:
+**1193 comprobaciones, todas correctas**. Ya no queda nada en rojo: las 48
+comprobaciones que quedaban eran la contradicción entre la migración 006 y la
+comprobación 027, y eso lo resolvió la decisión del apartado 9.7.
 
 | | |
 |---|---|
 | Al empezar (con PGlite) | 27 correctas, 20 fallidas |
 | Antes de este trabajo (contra PostgreSQL de verdad) | 34 correctas, 11 fallidas |
-| **Ahora (contra PostgreSQL de verdad)** | **43 de 46 ficheros, 1121 comprobaciones** |
+| **Ahora (contra PostgreSQL de verdad)** | **48 de 48 ficheros, 1193 comprobaciones** |
 
 | Prueba | Resultado |
 |---|---|
@@ -742,6 +752,8 @@ en tres ficheros**: la contradicción entre la migración 006 y la comprobación
 | Albaranes, caja, compras, Commerciales, permisos, precision, usuarios | **todas** |
 | Instalador (`instalador-base-nueva.test.js`) | **9 / 9** *(nueva)* |
 | Concurrencia del FEFO (`concurrencia-fefo.test.js`) | **19 / 19** *(nueva)* |
+| Rol de almacén (`rol-almacen.test.js`) | **31 / 31** *(nueva)* |
+| Prefijo del lote (`prefijo-lote.test.js`) | **24 / 24** *(nueva)* |
 | API del módulo comercial (`comerciales-api.test.mjs`) | **todas** *(arreglada)* |
 | Alta y puntos (`alta-y-puntos.test.mjs`) | **todas** *(arreglada)* |
 | End to end contra PostgreSQL real | **17 / 17** *(nueva)* |
@@ -1058,12 +1070,12 @@ daba 20 $.
 | ¿Cuál era la causa exacta? | La base de datos estaba en el plan **gratuito**, que caduca a los 30 días y que Render borra a los 44. Al borrarse, el servicio web quedó suspendido. Además, el fichero pedía `postgresVersion`, que no existe: la base se creaba con la versión por defecto de Render en lugar de la pedida |
 | ¿Cuál era el estado de la base antigua? | **Borrada.** Comprobado con DNS, TCP y el protocolo PostgreSQL en las cinco regiones |
 | ¿Se han recuperado todos los datos? | **No.** El esquema sí, y es idéntico (117 tablas, 196 permisos). Los datos concretos, no: hay que volver a cargarlos |
-| ¿Qué archivos se han modificado? | **43 modificados y 23 nuevos, ninguno borrado** (66 ficheros, +6447 líneas), todos en el apartado 4 |
+| ¿Qué archivos se han modificado? | **45 modificados y 28 nuevos, ninguno borrado** (73 ficheros, +7667 líneas), todos en el apartado 4 |
 | ¿Qué cambios se han hecho en Render? | **Ninguno todavía.** No hay clave de API. Lo que se hará está en el apartado 5.3 |
 | ¿Qué plan necesita el proyecto? | Web `0.5c-512mb`, base `0.1c-256mb` con 5 GB de disco, y una tarea programada `0.5c-512mb` |
 | ¿Coste mensual? | **≈ 14,52 $**, con los precios verificados el 12 de diciembre de 2026. La copia externa cuesta dos céntimos: Render factura las tareas por minuto activo |
 | ¿Estado de las copias? | Tres capas puestas; el simulacro de restauración **probado de verdad** (88 tablas, 759 filas). Falta darle destino externo |
-| ¿Resultado de las pruebas? | **43 de 46** ficheros de prueba sin un solo fallo, contra **PostgreSQL de verdad** (1121 comprobaciones; era 27 de 20 fallidas con PGlite). Las 48 que fallan son el mismo asunto —la contradicción de las claves foráneas del módulo comercial—, que es una decisión de la empresa. Además: 64/64 en el núcleo, 87/87 en autenticación, 88/88 en producción, 150/150 en inventario, 19/19 en la concurrencia del FEFO, 9/9 en el arranque, 17/17 en end to end, y la caída de la base se recupera sola |
+| ¿Resultado de las pruebas? | **48 de 48** ficheros de prueba sin un solo fallo, contra **PostgreSQL de verdad**: **1193 comprobaciones, todas correctas** (era 27 de 20 fallidas con PGlite al empezar). Además: 64/64 en el núcleo, 87/87 en autenticación, 88/88 en producción, 150/150 en inventario, 19/19 en la concurrencia del FEFO, 31/31 en el rol de almacén, 24/24 en el prefijo de lote, 9/9 en el arranque, 17/17 en end to end, y la caída de la base se recupera sola |
 | ¿Qué necesita tu autorización? | La clave de API de Render, el acceso de escritura a GitHub, la tarjeta y los tres planes de pago, `ADMIN_PASSWORD` en el panel, las credenciales del almacén externo, y las decisiones del apartado 10.3 |
 
 ---
