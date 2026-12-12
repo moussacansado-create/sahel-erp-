@@ -26,7 +26,7 @@ de verdad. No queda ninguna copia en el repositorio ni en el espacio de archivos
 
 **Lo que sí está intacto, y es mucho:** todo el código, los 79 ficheros de
 migración, los 117 objetos de la base (tablas, vistas, disparadores, funciones),
-los 196 permisos, los 7 roles, la seguridad, los 20 módulos funcionales y la
+los 196 permisos, los 7 roles, la seguridad, los 15 módulos funcionales y la
 interfaz. El esquema se reconstruye **idéntico**: se ha comprobado contra
 PostgreSQL de verdad y salen las mismas 117 tablas y los mismos 196 permisos que
 había en producción.
@@ -216,7 +216,7 @@ que está en el repositorio):
 |---|---|
 | Copias en el repositorio | **No hay.** El `.gitignore` excluye `respaldos/`, `respaldos-produccion/` y `*.sql.gz` a propósito: «en un repositorio público eso es una fuga» |
 | Historial de Git | No hay. Se buscó en todos los commits y en todos los borrados: nunca se versionó ni una `.pgdata` ni un volcado |
-| Espacio de archivos (资料空间) | **No hay.** Solo contiene el texto de este encargo |
+| Espacio de archivos del usuario | **No hay.** Solo contiene el texto de este encargo |
 | Instancia de Render | **Borrada**, como se ha comprobado arriba |
 | Exportaciones lógicas de Render | **No existían.** Solo las tienen las instancias de **plan de pago**; esta era gratuita |
 | Instancias de PITR / instantáneas | **No existían**, por lo mismo |

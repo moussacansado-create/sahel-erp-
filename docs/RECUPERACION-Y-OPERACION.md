@@ -113,6 +113,28 @@ curl -s -H "Authorization: Bearer $RENDER_API_KEY" \
 
 ### 2.2 · Aplicar la infraestructura nueva
 
+#### La vía más corta: el panel de Render, tres clics
+
+No hace falta clave de API ni comandos. Es el camino que documenta Render, y es
+el que conserva la dirección:
+
+1. **New → Blueprint** en <https://dashboard.render.com>.
+2. **Connect** al repositorio `moussacansado-create/sahel-erp-`, rama `main`.
+   El fichero `render.yaml` está en la raíz, así que no hay que indicar la ruta.
+3. Revisar la lista que muestra y pulsar **Deploy Blueprint**.
+
+**La URL no cambia, y esto es lo importante.** El blueprint declara el servicio
+con el mismo nombre (`sahel-erp`), y Render **adopta el servicio que ya existe**
+en lugar de crear otro: le aplica la configuración nueva y conserva su
+identidad. La base `sahel-db`, en cambio, ya no existe, así que esa sí se crea
+nueva.
+
+> Render avisa de los cambios que va a hacer antes de aplicar nada. **Léelo**:
+> si en la lista aparece que crea un servicio web nuevo en vez de actualizar el
+> existente, para y avisa: significaría una segunda URL.
+
+#### La vía con clave de API
+
 El fichero `render.yaml` del repositorio describe ya la infraestructura buena.
 Con la clave de API:
 
