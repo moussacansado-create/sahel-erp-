@@ -125,6 +125,19 @@ const MATRIZ = {
     ...pv('customers'), ...pv('alerts'), ...pv('history'), ...pv('zones'),
     ['orders', 'approve'], ['sales', 'export'], ['reports', 'export'],
     ['expenses', 'approve'],
+    // Registrar COMPRAS es trabajo de contabilidad, y sin esto no lo es.
+    //
+    // `pv('purchases')` solo da lectura: el contador podía VER las compras
+    // pero no registrar ninguna. Como no hay ningun otro rol con
+    // `purchases:create` (ADMIN lo tiene todo por definicion), el resultado
+    // era que en la practica solo el administrador podia comprar —y el
+    // administrador no es quien compra: es quien aprueba.
+    //
+    // El ciclo de compra es: crear -> enviar -> recibir -> anular. Los cuatro
+    // pasos piden `purchases:create` en la API, asi que con este permiso la
+    // contabilidad puede llevar el ciclo entero. Editar una compra ya enviada
+    // (`purchases:edit`) sigue siendo de otros: eso ya es corregir un hecho.
+    ['purchases', 'create'],
   ],
 
   DELIVERY: [
