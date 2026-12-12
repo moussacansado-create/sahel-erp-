@@ -64,7 +64,7 @@ export async function siguienteCodigoLote(tx, tipo, opciones = {}) {
     throw Object.assign(new Error(
       `La serie «${serie}» no existe. Créala en Configuración → Numeración `
       + 'antes de fabricar con ella.',
-    ), { status: 409, codigo: 'SERIE_INEXISTENTE' })
+    ), { estado: 409, codigo: 'SERIE_INEXISTENTE' })
   }
   const s = r.s
   const numero = String(s.valor).padStart(s.digitos, '0')
@@ -106,6 +106,62 @@ export async function siguienteNumeroEntrada(tx) {
  * @param {number} itemId  producto terminado
  * @returns {Promise<string>}  código del lote
  */
+/**
+ * El prefijo de lote que la BASE admite.
+ *
+ * `lots_code_check` es `^[A-Z][A-Z0-9]{0,3}-[A-Z0-9][A-Z0-9-]{0,29}$`. O
+ * sea: de DOS a CUATRO caracteres, y el primero tiene que ser una LETRA.
+ *
+ * Se acota a cuatro, NO a ocho. Con un SKU como `PT-PRUEB-9` la serie
+ * deducida es `PRUEB` (5 letras) y el INSERT moría con «violates check
+ * constraint lots_code_check», dejando la producción confirmada a medias y
+ * sin lote de producto terminado. Ocho era un número inventado que nadie
+ * comprobó contra la regla de la base.
+ *
+ * @param {string|null} candidato
+ * @returns {string|null} el prefijo, o null si no vale
+ */
+export function prefijoDeLoteValido(candidato) {
+  const limpio = String(candidato || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4)
+  return /^[A-Z][A-Z0-9]{1,3}$/.test(limpio) ? limpio : null
+}
+
+/**
+ * Los prefijos que dicen el TIPO, no el producto.
+ *
+ * `PT`, `MP` y `ENV` son las tres familias de artículo del sistema: producto
+ * terminado, materia prima y envase. Un prefijo de lote tiene que nombrar el
+ * PRODUCTO —«DES», «LAV», «LIM»—, porque es lo que va escrito en el código
+ * del lote y lo que lo hace único.
+ *
+ * Por eso, de un SKU como «PT-9» no se deduce «PT»: todos los productos sin
+ * nombre propio acabarían en la misma serie y sus lotes se confundirían.
+ * Se avisa, y quien da de alta el producto lo arregla.
+ */
+const PREFIJOS_DE_TIPO = new Set(['PT', 'MP', 'ENV'])
+
+/**
+ * Deduce el prefijo de lote del SKU de un producto.
+ *
+ * Se mira el SEGUNDO segmento primero, porque en los SKU de la casa es el
+ * producto: «PT-DES-750» → «DES». Ese es el comportamiento de siempre, y no
+ * se toca.
+ *
+ * Si ese no vale —porque empieza por un dígito, como en «ALM-001»— se prueba
+ * el primero: «ALM-001» → «ALM». Pero NO si es un marcador de tipo («PT»,
+ * «MP», «ENV»): en ese caso no hay prefijo que deducir, y se dice.
+ *
+ * @param {string} sku
+ * @returns {string|null} el prefijo, o null si el SKU no da ninguno válido
+ */
+export function deducirPrefijoDeLote(sku) {
+  const segmentos = String(sku || '').split('-').filter(Boolean)
+  const principal = prefijoDeLoteValido(segmentos[1])
+  if (principal) return principal
+  const primero = prefijoDeLoteValido(segmentos[0])
+  if (primero && !PREFIJOS_DE_TIPO.has(primero)) return primero
+  return null
+}
 export async function siguienteCodigoLoteProducto(tx, itemId) {
   const item = await tx.one('SELECT lot_prefix, sku, name FROM items WHERE id = $1', [itemId])
   if (!item) throw new Error(`Producto ${itemId} no existe`)
@@ -115,24 +171,50 @@ export async function siguienteCodigoLoteProducto(tx, itemId) {
   //
   // Se deduce en lugar de fallar porque los productos los crea el alta de
   // ficha, que puede pasar por delante de la migración que rellena la columna.
-  const deduced = String(item.sku).split('-')[1] || String(item.sku)
-  // El prefijo se acota a 4, NO a 8. El código del lote lo exige
-  // `lots_code_check`: `^[A-Z][A-Z0-9]{0,3}-...`. Con un SKU como
-  // `PT-PRUEB-9` la serie deducida es `PRUEB` (5 letras) y el INSERT moría
-  // con «violates check constraint lots_code_check», dejando la producción
-  // confirmada a medias y sin lote de producto terminado. Ocho era un número
-  // inventado que nadie comprobó contra la regla de la base.
-  const prefijo = (item.lot_prefix || deduced).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4)
-  if (prefijo.length < 2) {
-    throw new Error(
+  //
+  // PERO EL PREFIJO TIENE QUE EMPEZAR POR LETRA, y el SKU no siempre lo hace.
+  //
+  // El CHECK de la base, `lots_code_check`, es
+  // `^[A-Z][A-Z0-9]{0,3}-[A-Z0-9][A-Z0-9-]{0,29}$`: el prefijo tiene que
+  // empezar por una LETRA. Y el segundo segmento del SKU es lo que se cogía
+  // sin mirar: en «PT-DES-750» es «DES» y va bien, pero en «ALM-001» es
+  // «001», y «001-2026-000001» no cabe en el CHECK.
+  //
+  // Lo que pasaba entonces: la serie «001» se creaba, el INSERT del lote
+  // moría con «violates check constraint lots_code_check», y quien lo veía
+  // recibía un «Los datos no cumplen las reglas del sistema» —sin decir qué
+  // regla ni por qué—. O sea: un producto con el SKU mal elegido no podía
+  // RECIBIR MERCANCÍA, y el almacén se quedaba sin poder trabajar con él.
+  //
+  // Aquí se deduce mirando los segmentos del SKU, y se SKIPEA el que no valga:
+  // primero el segundo (el producto, en los SKU de la casa), luego el primero,
+  // y después los que queden. «PT-DES-750» → «DES», igual que siempre.
+  // «ALM-001» → «ALM», porque «001» no puede empezar un código de lote.
+  const prefijoGuardado = prefijoDeLoteValido(item.lot_prefix)
+  const deducido = deducirPrefijoDeLote(item.sku)
+  const prefijo = prefijoGuardado || deducido
+  if (!prefijo) {
+    // Error CON CÓDIGO, por lo mismo que la serie inexistente: un 409 dice
+    // «esto hay que arreglarlo» y un 500 dice «la aplicación está caída». El
+    // que lo ve tiene que saber QUÉ hacer, y aquí lo sabe: fijar el prefijo
+    // en la ficha del producto.
+    throw Object.assign(new Error(
       `No se puede numerar el lote de «${item.name}» (SKU ${item.sku}): no hay un `
-      + 'prefijo legible. Fíjalo en la ficha del producto antes de fabricar.',
-    )
+      + 'prefijo legible que empiece por letra. Fíjalo en la ficha del producto '
+      + 'antes de fabricar.',
+    ), { estado: 409, codigo: 'PREFIJO_LOTE_INVALIDO' })
   }
-  if (!item.lot_prefix) {
+  if (prefijoGuardado !== prefijo) {
     // Se guarda para que la próxima vez no haya que deducirlo otra vez, y para
     // que el código siga siendo el mismo aunque alguien cambie el SKU después.
-    await tx.query('UPDATE items SET lot_prefix = $1 WHERE id = $2 AND lot_prefix IS NULL', [prefijo, itemId])
+    //
+    // Y se CORRIGE cuando lo guardado no vale: un `lot_prefix` con un dígito
+    // al principio se quedó guardado por el camino viejo, y sin corregirlo el
+    // artículo seguiría sin poder recibir mercancía. Es un dato de la base, no
+    // una decisión del usuario: corregirlo es lo mismo que deducirlo.
+    await tx.query(
+      'UPDATE items SET lot_prefix = $1 WHERE id = $2 AND (lot_prefix IS NULL OR lot_prefix <> $1)',
+      [prefijo, itemId])
   }
 
   await asegurarSerieDeFamilia(tx, prefijo, item.name)

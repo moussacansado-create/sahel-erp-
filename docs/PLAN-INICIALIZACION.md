@@ -53,7 +53,7 @@ nadie tenga que aportarlo:
 | Parámetros de configuración (`app_config`) | 18 | Semilla (12) + 056 (4) + 050 (2) |
 | Administrador inicial | 1 | Semilla (`sembrarComercialInicial`) |
 
-**Los 7 roles**, con su código exacto y para qué están:
+**Los 8 roles**, con su código exacto
 
 | Código | Nombre | Qué puede hacer (resumen de la matriz) |
 |---|---|---|
@@ -64,6 +64,7 @@ nadie tenga que aportarlo:
 | `COMMERCIAL` | Comercial | Ver clientes, pedidos, ventas, comerciales, zonas, productos, panel, historial y alertas. Crear y editar clientes. Exportar tarifa. **No** crea comerciales ni zonas ni puntos |
 | `DELIVERY` | Entregas / Reparto | Registrar la entrega. Ver clientes, pedidos y lotes. Nada más |
 | `CAJAJERO` | Caja | Cobros y conciliación. Ver clientes, pedidos, lotes, gastos e informes. **No** crea pedidos ni gastos |
+| `ALMACEN` | Almacén | **Recibe mercancía y ajusta existencias.** Ver existencias, lotes, catálogo, panel, alertas e historial. Registrar recepciones y hacer ajustes. Ni compras, ni producción, ni ventas, ni caja, ni reparto, ni usuarios. Creado en la migración **081**; hay que **darle el rol** a quien lo lleve |
 
 **El detalle de los 196 permisos**: 28 módulos declarados en `MODULOS`
 (`dashboard`, `raw_materials`, `packaging`, `products`, `recipes`, `lots`,
@@ -719,6 +720,6 @@ una opinión.
 ---
 
 *Documento escrito leyendo el código del repositorio `sahel-erp` (rama
-`main`). Las cifras —196 permisos, 7 roles, 9 unidades, 11 y 12 zonas, 8
+`main`). Las cifras —196 permisos, 8 roles,
 categorías, 7 gastos, 9 series, 88 tablas— están contadas en los ficheros que
 se citan arriba, no estimadas.*

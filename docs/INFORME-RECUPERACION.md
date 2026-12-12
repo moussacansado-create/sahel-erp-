@@ -26,7 +26,7 @@ de verdad. No queda ninguna copia en el repositorio ni en el espacio de archivos
 
 **Lo que sí está intacto, y es mucho:** todo el código, los 80 ficheros de
 migración, los 117 objetos de la base (tablas, vistas, disparadores, funciones),
-los 196 permisos, los 7 roles, la seguridad, los 15 módulos funcionales y la
+los 196 permisos, los 8 roles, la seguridad
 interfaz. El esquema se reconstruye **idéntico**: se ha comprobado contra
 PostgreSQL de verdad y salen las mismas 117 tablas y los mismos 196 permisos que
 había en producción.
@@ -396,10 +396,10 @@ que está en el repositorio):
 Lo que **sí** se ha recuperado y está verificado:
 
 - **Todo el código.** Los 20 módulos, la interfaz, la seguridad, las pruebas.
-- **Todo el esquema.** 80 migraciones que se aplican y dan exactamente las
+- **Todo el esquema.** 82 migraciones que se aplican
   mismas **117 tablas**, las mismas vistas, los mismos disparadores y los
   mismos **196 permisos** que había en producción.
-- **Los roles, los permisos y la configuración** de los 7 roles.
+- **Los roles, los permisos y la configuración** de los 8 roles.
 
 Lo que **no** se ha recuperado: **los movimientos**. Los clientes, los pedidos,
 los cobros, los lotes, el stock y la auditoría concretos.
@@ -799,14 +799,12 @@ en que corran las pruebas ni de que no se pisen. Y como PGlite no es el motor
 que se despliega, la integración continua ahora **corre la suite contra
 PostgreSQL de verdad**, que es lo que se lleva a producción.
 
-### 9.7 · Lo que sigue en rojo, y por qué
+### 9.7 · Lo que estaba en rojo, y qué se ha hecho
 
-Después de todo lo anterior quedan unas pruebas en rojo. **Ninguna es un
-defecto del ERP**: son comprobaciones que el código no cumple, y había que
+Después de todo lo anterior quedaban unas pruebas en rojo. **Ninguna era un
+defecto del ERP**: eran comprobaciones que el código no cumplía, y había que
 decidir si el código tenía razón o la tenía la prueba. Se ha mirado una por
 una.
-
-**La importante, y la única que de verdad es una decisión de la empresa:**
 
 #### El módulo comercial y el ERP se apuntan entre sí
 
@@ -814,22 +812,40 @@ La migración **006** crea las tablas del módulo comercial (`com_visitas`,
 `com_incidencias`, `com_seguimientos`…) **con claves foráneas hacia `users`,
 `customers` y `sales_orders`**, que son tablas del núcleo del ERP.
 
-Pero la comprobación de la migración **027** dice lo contrario:
+Pero la comprobación de la migración **027** decía lo contrario:
 
 ```
 ✗ com_visitas → sales_orders: eso hace que el ERP espere al módulo
 ```
 
-Las dos cosas están en el repositorio, y se contradicen. De ese
-contradicción salen **más de sesenta comprobaciones** de las pruebas 027,
+Las dos cosas estaban en el repositorio, y se contradecían. De esa
+contradicción salían **más de sesenta comprobaciones** de las pruebas 027,
 028, zonas-consultas, integración-servidor y comerciales-núcleo.
 
-**Qué significa cada lado.**
+**LA DECISIÓN, 12 DE DICIEMBRE DE 2026**
 
-| Lado | Qué dice |
+> «Mantener el módulo comercial integrado con el ERP.»
+
+O sea: el módulo comercial es **parte** del ERP, no un añadido encima. Sus
+datos apuntan a propósito a los usuarios, los clientes y los pedidos del ERP.
+Medir la distancia entre el módulo y el ERP ya no tiene sentido; lo que hay
+que medir es si esa integración es **correcta**.
+
+**QUÉ SE HA HECHO**
+
+La comprobación se ha reescrito, y se ha movido a un solo sitio —
+`server/tests/ayuda-integracion.mjs`— porque estaba copiada en tres ficheros
+de prueba y ya se había visto lo que pasa cuando una de las copias se queda
+atrás. Ahora mide cuatro cosas:
+
+| Regla | Cómo se cumple |
 |---|---|
-| La **comprobación 027** | El módulo comercial (puntos, visitas, incidencias) no debe depender del ERP. Si depende, al tocar el ERP hay que tocar el módulo, y al revés |
-| La **migración 006** | Los datos ya están: las visitas apuntan a un pedido y a un cliente, y sin claves foráneas nada garantiza que ese pedido siga existiendo |
+| El ERP no depende del módulo para borrar lo suyo | Las **2** claves foráneas del ERP hacia `com_*` son `SET NULL`: si un comercial desaparece, el cliente y el pedido se quedan sin comercial asignado, pero no se borran ni se rompen |
+| El módulo no borra en cascada nada del ERP | **0 de 18** claves foráneas del módulo hacia el ERP en `CASCADE` |
+| El módulo solo **lee** del ERP | `com_superficie` declara 4 tablas del ERP, las cuatro de SOLO LECTURA |
+| El catálogo de comerciales está anclado a su usuario | `com_perfiles.user_id` tiene clave foránea a `users.id`, y no hay ningún comercial apuntando a un usuario que no exista |
+
+Esa última regla ha destapado un defecto real, que está en el apartado 9.8.
 
 #### Dos operarios a la vez pueden dejar stock en el almacén
 
@@ -913,6 +929,76 @@ una por una:
 | `comerciales-api` | No se podía entrar | **todas** |
 | `alta-y-puntos` | 11 de 15 | **15/15** |
 
+### 9.8 · Los defectos que encontró la última ronda
+
+Escribir la prueba del rol de almacén destapó cuatro cosas. Ninguna se habría
+visto en la revisión anterior, y dos de ellas habrían parado el despliegue el
+mismo día de publicar.
+
+#### El instalador se caía, y con él el despliegue
+
+El `preDeployCommand` de Render es `node server/src/db/cli-instalar.js`. Si
+ese comando sale con código 1, **Render no levanta la versión nueva**. Y salía
+con código 1.
+
+La causa era `realinearSecuencias()`: pedía la secuencia de cada tabla con
+`pg_get_serial_sequence(...)`, y esa función **lanza un error** —no devuelve
+NULL— cuando la relación no tiene esa columna. `schema_migrations` no tiene
+columna `id`, así que el instalador se caía con «column "id" of relation
+"schema_migrations" does not exist». Y no siempre: dependía de cómo lo
+planeara PostgreSQL, de modo que pasaba en unas bases y en otras no.
+
+**Corregido**, y verificado sobre una base creada desde cero: 82 migraciones,
+88 tablas, 68 secuencias realineadas, **código de salida 0**.
+
+#### El catálogo de comerciales no estaba anclado a su usuario
+
+`com_perfiles.user_id` no tenía clave foránea a `users.id`. Se podían dar de
+alta comerciales **fantasma** (apuntando a un usuario que no existe) y, al
+borrar un usuario, el perfil se quedaba **huérfano**: el comercial seguía
+saliendo en los rankings y en las asignaciones de zona como si trabajara, y sus
+clientes y sus pedidos se quedaban sin comercial asignado.
+
+**Corregido** en la migración 082, con borrado `RESTRICT` y no `CASCADE`: al
+borrar un comercial **no** se puede llevar por delante su usuario del ERP ni
+el histórico de visitas, objetivos y comisiones. Es lo mismo que dice el
+código de la baja de comercial (`bajaComercial()`): *«NO se borra: el
+histórico de visitas y de ventas tiene que seguir ahí»*.
+
+#### Un producto con el SKU mal elegido no podía recibir mercancía
+
+El prefijo del lote de un producto se deducía del SKU **cogiendo el segundo
+segmento**: «PT-DES-750» → «DES». Lo que no se miraba es que el CHECK de la
+base, `lots_code_check`, exige que el prefijo **empiece por letra**.
+
+Y hay SKUs cuyo segundo segmento es un número: «ALM-001», «JAB-1L». Ahí el
+prefijo deducido era «001», la serie se creaba, y el INSERT del lote moría con
+«violates check constraint lots_code_check». Por fuera: *«Los datos no
+cumplen las reglas del sistema»* —sin decir qué regla ni por qué—.
+
+Lo que significaba en el almacén: **un producto con el SKU mal elegido no
+podía recibir mercancía**, y el SKU lo elige quien da de alta el producto.
+
+**Corregido.** Ahora el prefijo se deduce del segundo segmento y, si ese no
+vale, se mira el primero —«ALM-001» → «ALM»—, salvo que sea un marcador de tipo
+(«PT», «MP», «ENV»), que no nombra un producto: de «PT-9» **no** se deduce
+«PT», porque todos los productos sin nombre propio acabarían en la misma
+serie. Y si no hay ningún prefijo posible, el error es un **409 con código**
+(`PREFIJO_LOTE_INVALIDO`) que dice qué hacer, no un 500 mudo. Además, el alta
+del producto **avisa en el momento** de que ese SKU no da serie, para que no
+se descubra tres pantallas después al meter stock.
+
+#### Y el alta y la numeración deducían de dos maneras distintas
+
+El alta del producto (`catalogo/rutas.js`) y la numeración (`core/codigos.js`)
+tenían cada una su copia de la deducción. Si se apartaban, la serie creada y
+la numerada no eran la misma, y el primer lote del producto moría en el
+CHECK. Ahora los dos usan **la misma función**.
+
+Las pruebas de regresión que quedan en el repositorio:
+`server/tests/rol-almacen.test.js` (31 comprobaciones) y
+`server/tests/prefijo-lote.test.js` (24 comprobaciones).
+
 ## 10 · LO QUE SIGUE NECESITANDO TU AUTORIZACIÓN
 
 Todo lo que viene aquí **está preparado y probado**. No falta trabajo: falta tu
@@ -959,8 +1045,8 @@ daba 20 $.
 | ¿Dónde avisar? | Un webhook de Telegram, Discord o Slack. Si no, el aviso queda en el «issue» de GitHub |
 | ¿La contraseña del administrador? | Hay que ponerla en el panel. **No me la mandes por el chat**: se escribe en el panel de Render |
 | ¿Los datos viejos? | Si el ERP antiguo sigue vivo, se puede leer por su API y cargar. Si no, se empieza con la configuración mínima (cajas, envases, recetas, precios y existencias) |
-| ¿Quién recibe mercancía y ajusta stock? | Hoy **solo el administrador** puede: `inventory:create` e `inventory:edit` no los tiene ningún otro rol, y `pv()` es «solo ver». En una fábrica hace falta un rol de almacén |
-| ¿El módulo comercial depende del ERP? | Las claves foráneas de la migración 006 lo atan a `users`, `customers` y `sales_orders`, y la comprobación de la 027 dice que no debería (apartado 9.7). O se quitan con una migración nueva, o se cambia la comprobación |
+| ~~¿Quién recibe mercancía y ajusta stock?~~ | **Ya está decidido y hecho**: el rol `ALMACEN` (migración 081) con lo justo para recibir y ajustar, y con cada movimiento en `stock_movements` y en `audit_log`. Se concede expresamente a quien lo deba llevar |
+| ~~¿El módulo comercial depende del ERP?~~ | **Ya está decidido y hecho**: queda **integrado** (decisión del 12-12-2026). La comprobación mide que la integración sea correcta y no que el ERP quede atado al módulo (apartado 9.7), y la migración 082 ancla el catálogo de comerciales al usuario del ERP (apartado 9.8) |
 | ¿Forzar el cambio de contraseña en el primer acceso? | Ahora un usuario creado por el administrador **no** está obligado a cambiarla (decisión documentada del equipo anterior). Se puede activar en una línea |
 
 ---

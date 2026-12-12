@@ -67,10 +67,12 @@ Las ocho tareas del encargo, una por una:
 | 2 | Defecto real de concurrencia FEFO | **Corregido** | Bloquear primero y repartir después, con la cantidad real del lote. Prueba de regresión nueva: `server/tests/concurrencia-fefo.test.js`. **19/19 con el arreglo; 9/19 sin él** (la misma prueba, con el arreglo apartado) |
 | 3 | Las 11 pruebas pendientes, separadas | **Hecha** | Una por una en el apartado 3 de este documento. **Dos eran defectos de verdad** (el FEFO y el cambio de zona principal del comercial); el resto eran expectativas desfasadas, y se han alineado con lo que el código hace y con lo que dicen los documentos |
 | 4 | `postgresMajorVersion` y persistencia | **Comprobado** | `render.yaml` usa `postgresMajorVersion: "16"` (la clave `postgresVersion` no aparece más que en un comentario que explica el error). Disco de 5 GB con `storageAutoscalingEnabled: true`, base de pago (no caduca), `ipAllowList: []`. Blueprint validado contra el esquema oficial de la API de Render |
-| 5 | Despliegue preparado en Render y GitHub | **Preparado** | `render.yaml` completo y validado; el instalador corre antes de cada despliegue (`preDeployCommand`); guion de verificación en producción (`infra/verificar-produccion.sh`); 78 commits locales listos para `main` |
+| 5 | Despliegue preparado en Render y GitHub | **Preparado** | `render.yaml` completo y validado; el instalador corre antes de cada despliegue (`preDeployCommand`) y **sale con código 0**; guion de verificación en producción (`infra/verificar-produccion.sh`); todos los commits locales listos para `main` |
 | 6 | Plan de inicialización | **Hecho** | `docs/PLAN-INICIALIZACION.md`: qué se reconstruye solo, qué hay que volver a crear, en qué orden, quién lo aporta y cómo se comprueba |
 | 7 | Copias automáticas externas y restauración probada | **Hecho** | Capa 1: exportación lógica diaria de Render. Capa 2: `pg_dump` diario a un almacén externo, con `sha256` y comprobación de que el volcado se lee. Capa 3: **simulacro de restauración ejecutado**: 88 tablas y 652 filas recuperadas, cuadrando con el original |
 | 8 | Reinicio del servicio y persistencia de todos los módulos | **Hecho** | `server/tests/e2e-postgres-real.mjs` levanta la aplicación contra PostgreSQL de verdad, comprueba salud, login, escritura, **reinicio del proceso** y que los datos siguen ahí. `infra/verificar-produccion.sh` hace lo mismo contra la URL real en cuanto haya clave de API |
+| 9 | Rol de almacén | **Hecho** | La decisión «recepción de mercancía y ajustes de stock: ADMIN y responsables de almacén expresamente autorizados, con registro de cada movimiento» es la migración **081**: el rol `ALMACEN` con 10 permisos exactos. Cada entrada y cada ajuste quedan en `stock_movements` y en `audit_log`. Verificado de extremo a extremo por `server/tests/rol-almacen.test.js` |
+| 10 | Módulo comercial integrado en el ERP | **Hecho** | La decisión «mantener el módulo comercial integrado con el ERP» se aplica cambiando la comprobación, que ahora mide que la integración sea **correcta** (`server/tests/ayuda-integracion.mjs`). Y al mirarla apareció un defecto real: `com_perfiles.user_id` no estaba anclado a `users.id`. Corregido con la migración **082** |
 
 ---
 
@@ -95,6 +97,10 @@ es probar otra cosa.
 | **Dos salidas a la vez cogían el mismo lote** y la segunda fallaba con «el lote está agotado» en vez de pasar al siguiente | La misma prueba nueva da 9 de 19 con el arreglo apartado | Da **19 de 19** con el arreglo puesto |
 | **Dar de alta un comercial que ya tenía ficha con OTRA zona** fallaba con un 409 «ya existe un registro con esos datos», sin decir qué choca | El índice `uniq_comercial_zona_principal` rechazaba la segunda zona principal | Ahora la zona anterior deja de ser principal y la nueva se escribe en la misma transacción |
 | **La web usaba `Math.random()`** para las claves de idempotencia | La prueba de interfaz lo detectaba | La clave se hace con un contador y la hora; la prueba sigue siendo estricta |
+| **El instalador se caía con código 1**, y con él se caía el despliegue | `realinearSecuencias()` pedía la secuencia de cada tabla con `pg_get_serial_sequence(...)`, que **lanza un error** cuando la relación no tiene esa columna (`schema_migrations` no tiene `id`) | Base creada desde cero: 82 migraciones, 88 tablas, 68 secuencias realineadas, **código de salida 0** |
+| **Un producto con el SKU mal elegido no podía recibir mercancía** | El prefijo del lote se deducía del segundo segmento del SKU, que puede empezar por un dígito («ALM-001» → «001»), y el CHECK `lots_code_check` exige letra al principio: la recepción moría con «Los datos no cumplen las reglas del sistema» | La deducción se salta al primer segmento cuando el segundo no vale, el alta del producto **avisa en el momento**, y si no hay prefijo posible el error es un 409 con código y con lo que hay que hacer. Prueba: `server/tests/prefijo-lote.test.js` |
+| **El catálogo de comerciales no estaba anclado a su usuario** | `com_perfiles.user_id` sin clave foránea: se podían dar de alta comerciales fantasma, y al borrar un usuario el perfil quedaba huérfano, con sus clientes y sus pedidos sin comercial | Migración 082: clave foránea a `users.id` con borrado `RESTRICT`, para que borrar un comercial no se lleve su usuario ni el histórico de visitas |
+| **El alta de producto y la numeración deducían el prefijo de dos maneras distintas** | Dos copias de la misma lógica que se podían apartar; entonces la serie creada y la serie numerada no eran la misma | Los dos usan ahora la misma función |
 
 ### 3.3 · Lo que era una prueba vieja y ya no lo es
 
@@ -106,30 +112,28 @@ es probar otra cosa.
 | `alta-y-puntos` | Necesitaba clientes de demostración que la migración 073 borró, y comparaba un `Date` con un texto (siempre falso) | La prueba se crea su propia cartera y compara fechas como fechas |
 | `comerciales-api` | El servidor de pruebas arrancaba contra **otra base** que el proceso que preparaba los datos: por eso el login fallaba con «usuario o contraseña incorrectos» | El servidor usa la misma base, con un opt-in explícito (`SAHEL_BD_EXTERNA=1`) |
 
-### 3.4 · Lo que queda en rojo, y por qué
+### 3.4 · Lo que estaba en rojo: ya no queda nada
 
-**Un solo asunto, en cinco pruebas, y NO es un defecto del ERP: es una decisión
-de la empresa.**
+La última partida en rojo eran **48 comprobaciones** de las pruebas 027, 028 y
+`zonas-consultas`, y todas eran **el mismo asunto**: la contradicción entre la
+migración 006 y la comprobación 027 sobre las claves foráneas del módulo
+comercial.
 
-La migración **006** crea las tablas del módulo comercial (`com_visitas`,
-`com_incidencias`, `com_seguimientos`, `com_comisiones`…) **con claves foráneas
-hacia `users`, `customers` y `sales_orders`**, que son tablas del núcleo del
-ERP. Pero la comprobación de la migración **027** dice justo lo contrario:
-*«com_visitas → sales_orders: eso hace que el ERP espere al módulo»*.
+**Decisión tomada el 12 de diciembre de 2026: «Mantener el módulo comercial
+integrado con el ERP».** Así que no se quitan las claves foráneas: se cambia la
+comprobación, que ahora mide que la integración sea **correcta** y no que el
+ERP quede atado al módulo.
 
-Las dos cosas están en el repositorio y se contradicen. De ahí salen las
-comprobaciones en rojo de `migracion-027`, `migracion-028`,
-`zonas-consultas`, `integracion-servidor` y `comerciales-nucleo`.
+| Regla | Resultado medido |
+|---|---|
+| El ERP no depende del módulo para borrar lo suyo | Las **2** claves foráneas del ERP hacia `com_*` son `SET NULL` |
+| El módulo no borra en cascada nada del ERP | **0 de 18** en `CASCADE` |
+| El módulo solo lee del ERP | 4 tablas del ERP declaradas, las 4 de SOLO LECTURA |
+| El catálogo de comerciales anclado a su usuario | Clave foránea a `users.id`, y **0** comerciales apuntando a un usuario inexistente |
 
-Hay dos caminos, y **los dos son tuyos**:
-
-| Opción | Qué se hace | Qué se gana | Qué se pierde |
-|---|---|---|---|
-| **A · Desatar el módulo comercial del ERP** | Una migración nueva que quite esas claves foráneas | El módulo comercial deja de depender del ERP, que es lo que dice la comprobación 027 | Se pierde la garantía de que una visita no pueda apuntar a un pedido borrado |
-| **B · Aceptar la dependencia** | Cambiar la comprobación 027 y documentarlo | No se toca el esquema; los datos quedan protegidos | El módulo comercial queda atado al núcleo del ERP |
-
-Mientras no se decida, el ERP **funciona igual**: son comprobaciones de la
-suite, no del funcionamiento.
+La comprobación vive ahora en un solo sitio (`server/tests/ayuda-integracion.mjs`)
+y la usan las tres pruebas. Al mirarla aparecieron **dos defectos reales**, que
+están en el apartado 3.2.
 
 ---
 
@@ -140,12 +144,12 @@ suite, no del funcionamiento.
 | # | Tarea | Por qué está parada |
 |---|---|---|
 | 1 | **Aplicar el `render.yaml` en Render** | La API de Render sin clave devuelve 401. Con clave, se aplica en un clic: el servicio web, la base de pago, la tarea programada y el disco |
-| 2 | **Subir los 78 commits a `main`** | `git push` pide credenciales de GitHub y este entorno no las tiene. Los commits están made, verificados y en el repositorio local |
+| 2 | **Subir los commits a `main`** | `git push` pide credenciales de GitHub y este entorno no las tiene. Los commits están hechos, verificados y en el repositorio local |
 | 3 | **Contratar los planes de pago** (≈ 14,52 $/mes) | Requiere tu tarjeta y tu aprobación explícita |
 | 4 | **Poner `ADMIN_PASSWORD` y `ADMIN_EMAIL` en el panel** | Van en el panel de Render, nunca por el chat ni en el repositorio |
 | 5 | **Dar de alta el almacén externo de copias** | Necesitas la cuenta (R2, Backblaze B2 o S3) y sus credenciales: `COPIA_S3_ENDPOINT`, `COPIA_S3_BUCKET`, `COPIA_S3_REGION`, `COPIA_S3_CLAVE`, `COPIA_S3_SECRETO` |
 | 6 | **Poner el webhook de avisos** (`ALERTA_WEBHOOK`) | Para enterarte de que una copia ha fallado antes de que te enteres por el camino difícil |
-| 7 | **Decidir las tres cosas de negocio** | Ver 5.2 |
+| 7 | **Decidir si se recargan los datos antiguos** | Ver 5.2. Las otras dos decisiones de negocio ya están tomadas y aplicadas |
 
 ### 4.2 · Lo que está listo y solo espera el despliegue
 
@@ -156,7 +160,7 @@ suite, no del funcionamiento.
 | Comprobación de producción repetible | `infra/verificar-produccion.sh` (lee, comprueba y dice la verdad; con `RENDER_API_KEY` además reinicia el servicio y comprueba que los datos siguen ahí) |
 | Integración continua | `.github/workflows/pruebas.yml`, con dos trabajos: PostgreSQL real y PGlite |
 | Simulador de restauración semanal | `infra/drill-restauracion.sh` (ya ejecutado: 88 tablas, 652 filas) |
-| Instalador de base nueva | `server/src/db/cli-instalar.js` (80 migraciones, 88 tablas, 196 permisos, 7 roles) |
+| Instalador de base nueva | `server/src/db/cli-instalar.js` (82 migraciones, 88 tablas, 196 permisos, 8 roles). **Sale con código 0**, que es lo que necesita el `preDeployCommand` de Render |
 | Alta del primer administrador | `npm run crear-admin` o la variable `ADMIN_PASSWORD` en el despliegue |
 | Documentación de operación | `docs/RECUPERACION-Y-OPERACION.md` |
 
@@ -178,21 +182,30 @@ Esto no bloquea nada y no se ha hecho porque necesita un ERP ya funcionando:
 | # | Qué | Dónde se usa | Por qué no puede ir por otro sitio |
 |---|---|---|---|
 | 1 | **Clave de API de Render** (`rnd_...`) | Panel → Settings → API Keys | Da acceso a leer el estado real del servicio y de la base, y a aplicar el blueprint y reiniciar. Es revocable cuando quieras |
-| 2 | **Acceso de escritura a GitHub** (un token con permiso de escritura sobre `moussacansado-create/sahel-erp-`, o el juego de llaves SSH) | Push a `main` | Sin esto los 78 commits se quedan en local |
+| 2 | **Acceso de escritura a GitHub** (un token con permiso de escritura sobre `moussacansado-create/sahel-erp-`, o el juego de llaves SSH) | Push a `main` | Sin esto los commits se quedan en local |
 | 3 | **Tarjeta y aprobación del gasto** (≈ 14,52 $/mes) | Render | Es el gasto que has pedido que no se generase sin tu aprobación |
 | 4 | **`ADMIN_PASSWORD`** | Panel de Render → Environment | Contraseña del primer administrador. **No la mandes por el chat**: ponla tú en el panel |
 | 5 | **Credenciales del almacén externo** (`COPIA_S3_*`) | Panel de Render → Environment (tarea programada) | Credenciales con permiso de escritura y borrado **solo** en ese cubo |
 | 6 | **`ALERTA_WEBHOOK`** | Panel de Render → Environment | Un webhook de Telegram, Discord o Slack |
 
-### 5.2 · Las tres decisiones de negocio
+### 5.2 · La decisión de negocio que queda
+
+Las dos primeras ya están tomadas, y aplicadas:
+
+| # | Pregunta | Decisión | Dónde está hecho |
+|---|---|---|---|
+| 1 | **¿Quién recibe la mercancía y ajusta el stock?** | «ADMIN y responsables de almacén expresamente autorizados, con registro de cada movimiento» | Migración **081**: rol `ALMACEN` con 10 permisos exactos. Cada entrada y cada ajuste quedan en `stock_movements` y en `audit_log`. El permiso existe y hay que **darlo** a quien lo lleve |
+| 2 | **¿El módulo comercial se desata del ERP?** | «Mantener el módulo comercial integrado con el ERP» | Comprobación nueva (`server/tests/ayuda-integracion.mjs`) y migración **082** |
+
+Y queda una:
 
 | # | Pregunta | Opciones | Qué se ve si no se decide |
 |---|---|---|---|
-| 1 | **¿Quién recibe la mercancía y ajusta el stock?** | Hoy, solo `ADMIN` puede registrar entradas y ajustar inventario | El almacén sigue funcionando, pero cualquier otra persona que lo use necesita una cuenta con ese permiso |
-| 2 | **¿El módulo comercial se desata del ERP?** | A: quitar las claves foráneas (migración nueva) · B: aceptarlas y documentar la dependencia | Las cinco pruebas en rojo siguen en rojo; el ERP funciona igual |
-| 3 | **¿Se recargan los datos antiguos?** | Si el ERP antiguo sigue vivo, se leen por su API y se cargan; si no, se empieza con la configuración mínima (cajas, envases, recetas, precios y existencias) | La base nueva arranca vacía de datos de empresa, como está previsto en el plan de inicialización |
+| 3 | **¿Se recargan los datos antiguos?** | A: si el ERP antiguo sigue vivo, se leen por su API y se cargan · B: se empieza con la configuración mínima (cajas, envases, recetas, precios y existencias) | La base nueva arranca vacía de datos de empresa, como está previsto en el plan de inicialización |
 
----
+**Esta no bloquea el arranque**, y no se puede decidir bien antes de ver si el
+ERP antiguo responde. El plan de qué se carga y en qué orden está en
+`docs/PLAN-INICIALIZACION.md`.
 
 ## 6 · EL DÍA QUE ME DES EL VISTO BUENO
 
@@ -207,7 +220,7 @@ sirva el ERP de verdad:
    salud mirando la base, y la tarea programada de la copia diaria.
 4. **Poner las variables** en el panel: `ADMIN_PASSWORD`, `ADMIN_EMAIL`,
    `ADMIN_NAME` y las del almacén externo. El `JWT_SECRET` lo genera Render.
-5. **Primer despliegue**: las 80 migraciones se aplican antes de que arranque
+5. **Primer despliegue**: las 82 migraciones se aplican antes de que arranque
    la versión nueva (`preDeployCommand`).
 6. **Verificar** con `infra/verificar-produccion.sh`: salud, base, login,
    usuarios, una escritura de prueba, los nueve módulos principales, el estado

@@ -10,7 +10,10 @@ import { Router } from 'express'
 import { asincrono } from '../../http/middlewares.js'
 import { requiereSesion, requierePermiso, requiereAlguno, requiereAlgunoDe } from '../../security/permisos.js'
 import { query, one, transaction } from '../../db/client.js'
-import { siguienteCodigoProveedor, asegurarSerieDeFamilia } from '../../core/codigos.js'
+import {
+  siguienteCodigoProveedor, asegurarSerieDeFamilia,
+  prefijoDeLoteValido, deducirPrefijoDeLote,
+} from '../../core/codigos.js'
 import { sugerirSku } from '../../core/sku.js'
 
 const router = Router()
@@ -218,16 +221,33 @@ router.post('/items', auth, validarTipo, permisoSegunTipo, asincrono(async (req,
   // numeración y se deja la serie lista. No se toca ninguna serie existente ni
   // ningún contador, así que los códigos antiguos no se mueven.
   let serieCreada = null
+  let avisoPrefijo = null
   const esTerminado = req.tipoArticulo === 'FINISHED_GOOD' || item.category_kind === 'FINISHED_GOOD'
   if (esTerminado) {
-    const prefijo = String(item.lot_prefix || String(sku).split('-')[1] || '')
-      .toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4)
-    if (prefijo.length >= 2) {
+    //
+    // LA MISMA DEDUCCIÓN QUE USA LA NUMERACIÓN. Antes cada sitio tenía la su
+    // suya, y se podían apartar: si aquí salía un prefijo y allí otro, la
+    // serie creada y la numerada no eran la misma, y el primer lote del
+    // producto moría en el CHECK del código con un «regla del sistema
+    // violada» que no decía nada.
+    //
+    const prefijo = prefijoDeLoteValido(item.lot_prefix) || deducirPrefijoDeLote(sku)
+    if (prefijo) {
       serieCreada = await transaction((tx) => asegurarSerieDeFamilia(tx, prefijo, item.name))
       if (serieCreada.creada) {
         await query('UPDATE items SET lot_prefix = $1 WHERE id = $2 AND lot_prefix IS NULL',
           [prefijo, item.id]).catch(() => {})
       }
+    } else {
+      // Se avisa AQUÍ, y no tres pantallas después al meter stock.
+      //
+      // Un producto sin serie de lotes no puede recibir mercancía, y quien lo
+      // da de alta es quien puede arreglarlo: con un SKU cuyo segundo
+      // segmento sea legible, o fijando el prefijo a mano. Avisar aquí es
+      // avisar cuando todavía se puede cambiar el SKU.
+      avisoPrefijo = `El SKU «${sku}» no da un prefijo de serie utilizable. `
+        + 'Mientras no se fije, este producto no podrá recibir mercancía: usa un SKU '
+        + 'con un nombre legible en el segundo segmento (por ejemplo, «PT-JAB-1L»).'
     }
   }
 
@@ -237,6 +257,8 @@ router.post('/items', auth, validarTipo, permisoSegunTipo, asincrono(async (req,
     // Se le dice al que da de alta qué serie se ha creado, para que sepa que
     // la numeración de esa familia ya existe y no se la vuelva a crear.
     serie_creada: serieCreada && serieCreada.creada ? serieCreada.codigo : null,
+    // Y si no se pudo crear, se le dice por qué, ahora y no al meter stock.
+    aviso_prefijo: avisoPrefijo,
   })
 }))
 
