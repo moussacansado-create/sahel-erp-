@@ -52,9 +52,111 @@ export const GUARDIAN_LOCALIDADES = '035_sin_localidades'
  * @param {{silencioso?: boolean}} opciones
  * @returns {Promise<{parada1: object, sembrados: object, comercial: object, parada2: object}>}
  */
+/**
+ * LA LISTA DE ACCIONES, PUESTA DE ACUERDO CON LA BASE
+ *
+ * ───────────────────────────────────────────────────────────────────────────
+ *
+ * EL PROBLEMA QUE ESTO ARREGLA
+ *
+ * El código declara siete acciones en `ACCIONES` (view, create, edit, delete,
+ * approve, export, manage) y la semilla inserta la matriz módulo × acción
+ * completa. Pero la base tenía un CHECK con las SEIS primeras: `manage` se
+ * añadió después, en la migración 078.
+ *
+ * Y aquí está el nudo: el instalador siembra EN MEDIO de las migraciones, entre
+ * la 034 y la 035, porque el guardián de la 035 necesita que ya exista un
+ * comercial. En ese punto la 078 todavía no se ha aplicado, y el CHECK sigue
+ * siendo el de seis acciones.
+ *
+ * El resultado: al montar una base de CERO, la semilla inserta
+ * ('dashboard','manage') y PostgreSQL contesta:
+ *
+ *     new row for relation "permissions" violates check constraint
+ *     "permissions_action_check"
+ *
+ * O sea: una base nueva NO SE PUEDE MONTAR. En la base de producción no se
+ * notó, porque llevaba la 078 aplicada desde antes de que la semilla metiera
+ * 'manage'; ahí el CHECK ya era el bueno. Solo falla al partir de cero.
+ *
+ * ───────────────────────────────────────────────────────────────────────────
+ *
+ * POR QUÉ NO SE TOCA LA MIGRACIÓN 078
+ *
+ * Porque las migraciones aplicadas son inmutables y el migrador comprueba el
+ * checksum: si alguien edita una ya aplicada, se niega a arrancar. Editar la
+ * historia no es arreglarla. Y aunque la 078 no estuviera aplicada en ninguna
+ * base, seguiría siendo el sitio equivocado: el problema no es qué dice la
+ * 078, es que la semilla y el CHECK tienen que estar de acuerdo CUANDO CORRE
+ * LA SEMILLA, y el orden de las migraciones no deja_choice.
+ *
+ * ───────────────────────────────────────────────────────────────────────────
+ *
+ * POR QUÉ ESTO Y NO CADA COSA EN SU SITIO
+ *
+ * El propio `permisos.js` dice, con muy buenas letras:
+ *
+ *     «La mitad de la garantía vive en la base y la otra en esta lista, y por
+ *     eso tienen que coincidir. Un permiso que solo está en un sitio no
+ *     existe.»
+ *
+ * Esto es exactamente lo mismo, del otro lado: el CHECK es la mitad de la
+ * garantía que vive en la base, y la lista del código es la otra mitad. Que
+ * coincidan es un trabajo de arranque, no una casualidad.
+ *
+ * Es idempotente, no destruye nada y no toca datos: si el CHECK ya admite
+ * todas las acciones, no hace nada. En cualquier base donde la 078 ya se
+ * aplicó —incluida la de producción— esto es un no-op.
+ */
+export async function asegurarAccionesPermiso() {
+  const { one, exec } = await import('./client.js')
+  const { ACCIONES } = await import('../security/permisos.js')
+
+  const fila = await one(
+    `SELECT pg_get_constraintdef(oid) AS def
+       FROM pg_constraint
+      WHERE conrelid = 'permissions'::regclass
+        AND conname = 'permissions_action_check'`,
+  )
+
+  const definicion = fila?.def || ''
+  // Las acciones que el CHECK admite HOY, leídas de su propia definición.
+  const admitidas = new Set([...definicion.matchAll(/'([^']*)'/g)].map((m) => m[1]))
+  const faltan = ACCIONES.filter((a) => !admitidas.has(a))
+
+  if (!faltan.length) {
+    return { cambiada: false, admitidas: [...admitidas], agregadas: [] }
+  }
+
+  // La lista sale del propio código, no de fuera: se filtra igual de todas
+  // formas, para que un valor inesperado no acabe en un DDL.
+  const lista = ACCIONES
+    .filter((a) => /^[a-z_]+$/.test(a))
+    .map((a) => `'${a}'`)
+    .join(', ')
+  if (!lista) throw new Error('No hay acciones de permiso válidas declaradas')
+
+  await exec(`
+    ALTER TABLE permissions DROP CONSTRAINT IF EXISTS permissions_action_check;
+    ALTER TABLE permissions ADD CONSTRAINT permissions_action_check
+      CHECK (action IN (${lista}));
+  `)
+
+  return { cambiada: true, admitidas: [...admitidas], agregadas: faltan }
+}
+
 export async function instalarBase({ silencioso = false } = {}) {
   // 1ª pasada: todo lo que hay antes del guardián.
   const parada1 = await migrar({ silencioso, hasta: GUARDIAN_LOCALIDADES })
+
+  // El CHECK de `permissions.action` y la lista de acciones del código tienen
+  // que estar de acuerdo ANTES de sembrar: la semilla inserta la matriz
+  // completa, y si el CHECK todavía no admite 'manage' la base no se monta.
+  // En una base con la 078 aplicada esto no hace nada.
+  const acciones = await asegurarAccionesPermiso()
+  if (!silencioso && acciones.cambiada) {
+    console.log(`  → CHECK de permisos ampliado con: ${acciones.agregadas.join(', ')}`)
+  }
 
   // La semilla, aquí, donde el guardián la va a pedir.
   await sembrar()
