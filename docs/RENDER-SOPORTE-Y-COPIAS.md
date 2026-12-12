@@ -53,6 +53,25 @@ La única ventana de recuperación que existía se **cerró sola**:
 
 El servicio web `sahel-erp` devuelve **HTTP 503 con la cabecera `x-render-routing: suspend`**. Según la documentación, un servicio web gratuito puede ser suspendido por Render por exceder sus horas incluidas sin método de pago. *Fuente: https://render.com/docs/free.md*. **No verificado** que la suspensión del 503 tenga la misma causa que la eliminación de la base: puede ser un fenómeno independiente (límite de horas/uso del plan gratuito) que conviene consultar en el mismo ticket. Sea cual sea la causa, **la suspensión del servicio web es independiente de la eliminación de la base de datos**: la base ya no existe y no se puede "reactivar" reactivando el servicio.
 
+**Comprobado de nuevo el 12 de diciembre de 2026 a las 05:28 UTC**, con la
+publicación ya preparada y lista:
+
+```
+HTTP/2 503
+x-render-routing: suspend
+content-type: text/html; charset=utf-8
+
+<title>Service Suspended</title>
+This service has been suspended.
+```
+
+O sea: la web sigue igual de parada que hace días, y la parada la pone Render
+antES de que el ERP llegue a ejecutarse. No es el ERP que falla: no hay ni un
+código nuestro en la petición. La API de Render, con la clave de API, tiene
+un endpoint `POST /v1/services/{id}/resume` que es el que quita esto, y
+`suspenders` en el servicio, que dice el MOTIVO por el que Render lo tiene
+parado. Son las dos primeras cosas que hace `infra/publicar.sh`.
+
 ---
 
 ## 2. POLÍTICA DOCUMENTADA DE LAS BASES POSTGRES GRATUITAS DE RENDER
