@@ -1,6 +1,7 @@
 import { transaction } from '../db/client.js'
 import { siguienteCodigoPedido } from './codigos.js'
 import { auditar } from './auditoria.js'
+import { lotesFefoBloqueados } from './stock.js'
 
 /**
  * Pedidos de venta.
@@ -242,16 +243,14 @@ export async function confirmarPedido(orderId, userId) {
       // orden que devuelve el FEFO. Dos confirmaciones simultáneas que leyeran
       // en distinto orden esperarían cada una al lote que la otra tiene
       // bloqueado, y se colgarían.
-      const lotes = await tx.query(
-        `SELECT lot_id, code, qty_available, expiry_date
-           FROM v_fefo_candidates
-          WHERE item_id = $1 AND qty_available > 0
-          ORDER BY priority`,
-        [l.item_id],
-      )
-      for (const c of lotes) {
-        await tx.one('SELECT id FROM lots WHERE id = $1 FOR UPDATE', [c.lot_id])
-      }
+      // Se bloquean los lotes PRIMERO y se reparte DESPUÉS, con la cantidad que
+      // tienen de verdad.
+      //
+      // Antes se repartía con la cantidad de ANTES del bloqueo. Con dos
+      // confirmaciones a la vez, las dos leían la misma lista y las dos cogían
+      // el primer lote: la segunda se quedaba sin stock aunque el siguiente
+      // lote tuviera de sobra.
+      const lotes = await lotesFefoBloqueados(tx, l.item_id)
       let restante = porApartar
       const reparto = []
       for (const c of lotes) {

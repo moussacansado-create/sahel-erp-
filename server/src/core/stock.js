@@ -278,6 +278,69 @@ async function unidadBaseDe(tx, itemId) {
  * antes de confirmar. El descuento real es una llamada a `moverStock` dentro de
  * la transacción de producción.
  */
+/**
+ * Los lotes de un artículo, BLOQUEADOS y con la cantidad que tienen AHORA.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
+ * POR QUÉ NO BASTABA CON LEER LA VISTA Y LUEGO BLOQUEAR
+ *
+ * El FEFO se leía de la vista, se repartía la cantidad entre los lotes leídos
+ * y DESPUÉS se bloqueaban. En ese orden, la cantidad que se repartía era la
+ * de antes del bloqueo: la de un momento en que todavía no sabía nadie.
+ *
+ * Con dos salidas a la vez, las dos leían la misma lista y las dos se
+ * repartían el primer lote. La primera se lo llevaba. La segunda, al
+ * bloquearlo, se encontraba con que ya no había, y fallaba con «el lote
+ * está agotado» — EN VEZ DE PASAR AL SIGUIENTE, que sí tenía existencias.
+ *
+ * Eso es lo que se veía en las pruebas: contra PostgreSQL de verdad pasaban
+ * dos salidas de diez, y contra PGlite pasaban seis. PGlite serializa por su
+ * cuenta, así que nunca se cruzaban.
+ *
+ * Aquí se bloquea primero y se reparte después, con la cantidad que el lote
+ * tiene de verdad. Y se bloquea en el orden del FEFO, que es el mismo en las
+ * dos operaciones, para que no se esperen la una a la otra.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
+ * POR QUÉ SE BLOQUEA LA TABLA Y NO LA VISTA
+ *
+ * Porque PostgreSQL no admite FOR UPDATE sobre una vista con JOIN. Lo que
+ * hay que bloquear es la fila de `lots`.
+ *
+ * @param {object} tx        transacción en curso
+ * @param {number} itemId    artículo
+ * @returns {Promise<Array>} candidatos, con su cantidad actual
+ */
+export async function lotesFefoBloqueados(tx, itemId) {
+  const candidatos = await tx.query(
+    `SELECT lot_id, code, qty_available, unit_id, expiry_date, expiry_reason, priority
+       FROM v_fefo_candidates
+      WHERE item_id = $1 AND qty_available > 0
+      ORDER BY priority`,
+    [itemId],
+  )
+  const bloqueados = []
+  for (const c of candidatos) {
+    const f = await tx.one(
+      `SELECT id, qty_available, status, expiry_date, unit_id
+         FROM lots WHERE id = $1 FOR UPDATE`,
+      [c.lot_id],
+    )
+    if (!f) continue
+    bloqueados.push({
+      lot_id: f.id,
+      code: c.code,
+      qty_available: Number(f.qty_available),
+      unit_id: f.unit_id,
+      expiry_date: f.expiry_date,
+      expiry_reason: c.expiry_reason,
+      priority: c.priority,
+    })
+  }
+  return bloqueados
+}
 export async function planificarFefo(itemId, cantidad, unitId = null) {
   //
   // LAS UNIDADES IMPORTAN, Y AQUÍ NO SE MIRABAN.

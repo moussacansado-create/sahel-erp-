@@ -22,7 +22,7 @@
  */
 
 import { query, one, transaction } from '../db/client.js'
-import { moverStock, crearLoteConEntrada, ErrorDeStock } from './stock.js'
+import { moverStock, crearLoteConEntrada, ErrorDeStock, lotesFefoBloqueados } from './stock.js'
 import { siguienteCodigoProduccion, siguienteCodigoLoteProducto } from './codigos.js'
 import { calcularNecesidades } from './recetas.js'
 import { ErrorDeInventario } from './inventario.js'
@@ -85,9 +85,11 @@ export async function planificarProduccion({ recipeId, cantidad, caducidad = nul
         // la receta dice «9.000 mililitros». El que convierte para el libro
         // mayor es `producir()`, que sí consume.
         //
-        reparto.push({ lotId: c.lot_id, code: c.code, qty: Math.round(tomar * 10000) / 10000, caducidad: c.expiry_date })
+        // UNA SOLA VEZ. Antes el mismo lote se empujaba dos veces al plan:
+        // una con la cifra redondeada y otra con la exacta. El plan de
+        // producción mostraba cada lote duplicado, y el total salía al doble.
         if (tomar <= 0) continue
-        reparto.push({ lotId: c.lot_id, code: c.code, qty: tomar, caducidad: c.expiry_date })
+        reparto.push({ lotId: c.lot_id, code: c.code, qty: Math.round(tomar * 10000) / 10000, caducidad: c.expiry_date })
         restante -= tomar
       }
       lineas.push({
@@ -180,16 +182,10 @@ export async function producir(p) {
     // cada una esperaría al lote que la otra tiene y se Produce un interbloqueo.
     const preparacion = []
     for (const l of plan.lineas) {
-      const candidatos = await tx.query(
-        `SELECT lot_id, code, qty_available, unit_id, expiry_date
-           FROM v_fefo_candidates
-          WHERE item_id = $1 AND qty_available > 0
-          ORDER BY priority`,
-        [l.itemId],
-      )
-      for (const c of candidatos) {
-        await tx.one('SELECT id FROM lots WHERE id = $1 FOR UPDATE', [c.lot_id])
-      }
+      // Se bloquean los lotes PRIMERO y se reparte DESPUÉS, con la cantidad que
+      // tienen de verdad: antes se repartía con la de antes del bloqueo, y con
+      // dos producciones a la vez las dos cogían el mismo lote.
+      const candidatos = await lotesFefoBloqueados(tx, l.itemId)
       let restante = l.qtyAConsumir
       const reparto = []
       if (process.env.TRAZA_PROD) console.log('    TRAZA', String(l.itemName).slice(0,26), 'restante', restante, 'candidatos', candidatos.length, JSON.stringify(candidatos.map(z=>[z.code, z.qty_available, z.unit_id])))

@@ -10,7 +10,7 @@
  */
 
 import { transaction, one, query } from '../db/client.js'
-import { moverStock, crearLoteConEntrada, ErrorDeStock } from './stock.js'
+import { moverStock, crearLoteConEntrada, ErrorDeStock, lotesFefoBloqueados } from './stock.js'
 import { siguienteCodigoLoteTexto, siguienteCodigoLoteProducto, siguienteNumeroEntrada } from './codigos.js'
 import { auditar } from './auditoria.js'
 
@@ -279,24 +279,39 @@ export async function ajustarInventario({ itemId, loteId, cantidad, motivo, usua
       }
       plan = [{ itemId: lote.item_id, lotId: lote.id, code: lote.code, qty: magnitud }]
     } else {
-      const planificado = await planificar(itemId, magnitud, tx)
-      if (!planificado.plan.length) {
+      // Se bloquean los lotes PRIMERO y se reparte DESPUÉS, con la cantidad que
+      // tienen de verdad.
+      //
+      // Antes se repartía con la cantidad de ANTES del bloqueo: la de un
+      // momento en que todavía no sabía nadie. Con dos salidas a la vez, las
+      // dos leían la misma lista, las dos cogían el primer lote, y la segunda
+      // se quedaba con «el lote está agotado» EN VEZ DE PASAR AL SIGUIENTE,
+      // que sí tenía existencias.
+      //
+      // El reparto se vuelve a hacer con la cantidad bloqueada, y por eso
+      // ahora una salida puede tocar varios lotes: si el primero ya no llega,
+      // el resto se va al siguiente.
+      const lotes = await lotesFefoBloqueados(tx, itemId)
+      if (!lotes.length) {
         throw new ErrorDeInventario(
           'Ese artículo no tiene existencias utilizables que ajustar', 'SIN_EXISTENCIAS', 409)
       }
-      if (!planificado.suficiente) {
-        const hay = planificado.plan.reduce((t, p) => t + p.qty, 0)
+      let restante = magnitud
+      const reparto = []
+      for (const c of lotes) {
+        if (restante <= 1e-9) break
+        const tomar = Math.min(restante, c.qty_available)
+        if (tomar <= 0) continue
+        reparto.push({ itemId, lotId: c.lot_id, code: c.code, qty: tomar })
+        restante -= tomar
+      }
+      if (restante > 1e-9) {
+        const hay = reparto.reduce((t, p) => t + p.qty, 0)
         throw new ErrorDeInventario(
-          `Solo hay ${hay} disponibles y la salida es de ${magnitud}. Faltan ${planificado.faltante}.`,
+          `Solo hay ${hay} disponibles y la salida es de ${magnitud}. Faltan ${restante}.`,
           'STOCK_INSUFICIENTE', 409)
       }
-      // Se bloquean TODOS los lotes del plan, siempre en el mismo orden. Si dos
-      // salidas cogieran los lotes en orden distinto seProduce un interbloqueo:
-      // cada una espera al lote que la otra tiene Cogido.
-      for (const paso of planificado.plan) {
-        await tx.one('SELECT id FROM lots WHERE id = $1 FOR UPDATE', [paso.lotId])
-      }
-      plan = planificado.plan
+      plan = reparto
     }
 
     const primerLote = await tx.one('SELECT * FROM lots WHERE id = $1', [plan[0].lotId])
