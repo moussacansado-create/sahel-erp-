@@ -11,7 +11,7 @@
  */
 process.env.PGLITE_DIR = './.pgdata'
 const { query, transaction, closeDb } =
-  await import('/workspace/cleansahel-v2/server/src/db/client.js')
+  await import('./src/db/client.js')
 
 // Qué se vacía. Solo esto.
 const A_VACIAR = [

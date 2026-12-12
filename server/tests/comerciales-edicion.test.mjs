@@ -35,8 +35,31 @@
 process.env.JWT_SECRET = 'clave-de-prueba-esto-no-es-real-1234567890123456789012345678901234567890'
 
 import { createRequire } from 'node:module'
-const require = createRequire('/workspace/cleansahel-v2/server/')
-const puppeteer = require('./tests/tools/node_modules/puppeteer')
+import os from 'node:os'
+import path from 'node:path'
+
+// El require resuelve desde server/, que es donde estan las herramientas.
+const require = createRequire(new URL('../', import.meta.url))
+// PUPPETEER ES OPCIONAL
+//
+// Esta prueba abre un navegador de verdad. Puppeteer no viene con el
+// proyecto -pesa mucho y no hace falta para el ERP-, asi que se instala
+// aparte:
+//
+//   cd server/tests/tools && npm i puppeteer
+//
+// Si no esta, la prueba se SALTA y lo dice, en vez de reventar con un
+// 'Cannot find module' que no explica nada.
+let puppeteer
+try {
+  puppeteer = require('./tests/tools/node_modules/puppeteer')
+} catch {
+  console.log('')
+  console.log('  (o) SALTADA: falta puppeteer. Se instala con:')
+  console.log('      cd server/tests/tools && npm i puppeteer')
+  process.exit(0)
+}
+
 
 // El servidor es PROPIO, en un puerto libre, sobre la base de pruebas.
 //
@@ -47,7 +70,7 @@ const puppeteer = require('./tests/tools/node_modules/puppeteer')
 const { entornoConDemo, noEsLaDemo } = await import('./banco.js')
 const { base: BASE, cerrar: cerrarDemo } = await entornoConDemo()
 noEsLaDemo('comerciales-edicion.test.mjs', BASE)
-const BD = process.env.PGLITE_DIR ?? '/workspace/cleansahel-v2/server/.pgdata'
+const BD = process.env.PGLITE_DIR ?? path.join(os.tmpdir(), 'sahel-comerciales-edicion-' + process.pid)
 
 let fallos = 0
 const ok = (t, e = '') => console.log(`  ✓ ${t}${e ? '   ' + e : ''}`)

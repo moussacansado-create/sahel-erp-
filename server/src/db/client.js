@@ -14,50 +14,104 @@
 
 let db = null
 
+/**
+ * La conexión se abre UNA VEZ, aunque dos llamadas lleguen a la vez.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
+ * POR QUÉ NO BASTABA CON «SI EXISTE, DEVUELVE»
+ *
+ * Abrir la base es una operación lenta: con PGlite hay que arrancar un
+ * PostgreSQL compilado a WebAssembly, y con el pool de «pg» hay que resolver
+ * la conexión. Tarda.
+ *
+ * Y mientras tarda, `db` sigue siendo null. Si dos cosas piden la base en ese
+ * hueco —el instalador y el sondeo de sincronización, por ejemplo— las dos ven
+ * «no hay conexión» y las dos crean la suya.
+ *
+ * Con PostgreSQL de verdad eso no corrompe nada: son dos pools, y el segundo
+ * se queda ahí hasta que se cierre el último. Con PGlite SÍ corrompe: dos
+ * servidores PostgreSQL sobre la misma carpeta se pisan el catálogo el uno al
+ * otro. Una crea la tabla y la otra no la ve; la siguiente consulta dice
+ * «relation "schema_migrations" does not exist» y no hay forma de saber por
+ * qué. Pasaba de verdad, y era la causa de que la suite se cayera una vez sí y
+ * otra no.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
+ * POR QUÉ SE GUARDA LA PROMESA Y NO EL RESULTADO
+ *
+ * Porque lo que hay que compartir es la APERTURA, no el resultado ya
+ * calculado. Guardando la promesa, el segundo que llega espera al primero en
+ * vez de abrir su propia conexión.
+ *
+ * Y si la apertura falla, la promesa se tira y el siguiente que llame lo
+ * intenta otra vez: una base caída al empezar no deja el sistema con una
+ * conexión rota para siempre.
+ */
+let dbAbriendo = null
+
 /** Devuelve la conexión, creándola la primera vez. */
 export async function getDb() {
   if (db) return db
-  const url = process.env.DATABASE_URL
-  if (url) {
-    const { Pool } = await import('pg')
-    db = new Pool({
-      connectionString: url,
-      ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
-      max: Number(process.env.DATABASE_POOL_MAX || 10),
-      idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 10_000,
-    })
 
-    // EL POOL AVISA, EL PROCESO NO SE TIRA
-    //
-    // node-postgres emite un evento 'error' cuando una conexión se cae: que la
-    // base se reinicie, que haya mantenimiento, que se caiga la red un
-    // momento. Sin un manejador, ese evento se convierte en una excepción sin
-    // capturar, y Node tira el proceso entero.
-    //
-    // Traducido al bahasa del día a día: el día que Render reiniciase
-    // PostgreSQL por mantenimiento —o que la base se cayese un segundo— el ERP
-    // se caía entero. No porque el código estuviera mal, sino porque nadie
-    // escuchaba el aviso.
-    //
-    // El pool YA se encarga: aparta esa conexión y abre otra cuando hace
-    // falta. Lo único que hay que hacer es no morir por un aviso.
-    //
-    // Y se dice en voz alta, porque un aviso que solo existe en el log es un
-    // aviso que nadie lee: en la salud la base aparecerá como «no contesta»
-    // y el vigilante avisará por su cuenta.
-    db.on('error', (err) => {
-      console.error(`AVISO: se ha perdido una conexión con la base de datos: ${err.message}`)
-    })
-  } else {
-    const { PGlite } = await import('@electric-sql/pglite')
-    db = await PGlite.create({ dataDir: process.env.PGLITE_DIR || './.pgdata' })
+  // Una sola apertura para todos los que llegan a la vez.
+  if (!dbAbriendo) {
+    dbAbriendo = (async () => {
+      const url = process.env.DATABASE_URL
+      if (url) {
+        const { Pool } = await import('pg')
+        const pool = new Pool({
+          connectionString: url,
+          ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+          max: Number(process.env.DATABASE_POOL_MAX || 10),
+          idleTimeoutMillis: 30_000,
+          connectionTimeoutMillis: 10_000,
+        })
+
+        // EL POOL AVISA, EL PROCESO NO SE TIRA
+        //
+        // node-postgres emite un evento 'error' cuando una conexión se cae: que la
+        // base se reinicie, que haya mantenimiento, que se caiga la red un
+        // momento. Sin un manejador, ese evento se convierte en una excepción sin
+        // capturar, y Node tira el proceso entero.
+        //
+        // Traducido al bahasa del día a día: el día que Render reiniciase
+        // PostgreSQL por mantenimiento —o que la base se cayese un segundo— el ERP
+        // se caía entero. No porque el código estuviera mal, sino porque nadie
+        // escuchaba el aviso.
+        //
+        // El pool YA se encarga: aparta esa conexión y abre otra cuando hace
+        // falta. Lo único que hay que hacer es no morir por un aviso.
+        //
+        // Y se dice en voz alta, porque un aviso que solo existe en el log es un
+        // aviso que nadie lee: en la salud la base aparecerá como «no contesta»
+        // y el vigilante avisará por su cuenta.
+        pool.on('error', (err) => {
+          console.error(`AVISO: se ha perdido una conexión con la base de datos: ${err.message}`)
+        })
+        return pool
+      }
+      const { PGlite } = await import('@electric-sql/pglite')
+      return PGlite.create({ dataDir: process.env.PGLITE_DIR || './.pgdata' })
+    })()
+  }
+
+  try {
+    db = await dbAbriendo
+  } finally {
+    // La apertura ya no está en curso: el siguiente que llame usa `db`.
+    // Si falló, `db` sigue a null y el siguiente lo intenta de nuevo.
+    dbAbriendo = null
   }
   return db
 }
 
 /** Cierra la conexión. Se usa al apagar y entre pruebas. */
 export async function closeDb() {
+  // Si hay una conexión abriéndose, se espera a que termine. Si no, el cierre
+  // se iría por delante y dejaría una conexión nueva sin cerrar.
+  if (dbAbriendo) await dbAbriendo.catch(() => { /* da igual */ })
   if (!db) return
   const c = db
   db = null

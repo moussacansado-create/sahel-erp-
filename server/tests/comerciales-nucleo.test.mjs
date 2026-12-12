@@ -22,7 +22,8 @@
  *
  */
 
-process.env.PGLITE_DIR = '/workspace/cleansahel-v2/server/.pgdata-test'
+import { CARPETA_PRUEBAS } from './carpeta-prueba.js'
+process.env.PGLITE_DIR = CARPETA_PRUEBAS
 
 const { query, one, transaction, closeDb } = await import('../src/db/client.js')
 const C = await import('../src/core/comerciales.js')

@@ -11,21 +11,47 @@ on:
 #
 # POR QUÉ CI EN UN ERP QUE SE USA TODOS LOS DÍAS
 #
-# Cadacommit es un despliegue. Si el código llega con un error, el error llega
+# Cada commit es un despliegue. Si el código llega con un error, el error llega
 # al ERP, y el ERP de una fábrica es el sitio donde se cobra, se reparte y se
 # lleva la cuenta. Un fallo en el despliegue es un día de trabajo parado.
 #
-# Aquí se comprueba lo que se puede comprobar sin una base de datos real: las
-# reglas del núcleo, la autenticación y el arranque de una base desde cero.
-# El resto de pruebas (las que necesitan navegador) se lanzan a mano o contra
-# un PostgreSQL de verdad, con el script de end to end.
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# LA SUITE CORRE CONTRA POSTGRESQL DE VERDAD
+#
+# Es lo que se despliega. Probar contra un motor distinto del que se usa es
+# probar otra cosa, y ya ha pasado: una prueba se caía de forma aleatoria
+# porque PGlite —PostgreSQL en WebAssembly— no aguanta dos conexiones
+# concurrentes sobre la misma carpeta. Contra PostgreSQL de verdad, lo que se
+# comprueba es lo que corre en producción.
+#
+# El nombre de la base dice «prueba» porque esta suite la vacía. El propio
+# arnés lo comprueba y se niega a arrancar si el nombre no lo dice.
 #
 # ─────────────────────────────────────────────────────────────────────────────
 
 jobs:
-  pruebas:
+  postgres-real:
+    name: La suite contra PostgreSQL
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sahel
+          POSTGRES_PASSWORD: sahel-prueba-ci
+          POSTGRES_DB: sahel_prueba_ci
+        options: >-
+          --health-cmd "pg_isready -U sahel -d sahel_prueba_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - 5432:5432
+    env:
+      DATABASE_URL_PRUEBAS: postgresql://sahel:sahel-prueba-ci@127.0.0.1:5432/sahel_prueba_ci
+      DATABASE_SSL: 'false'
     steps:
       - name: Clonar el repositorio
         uses: actions/checkout@v4
@@ -39,20 +65,39 @@ jobs:
       - name: Instalar dependencias
         run: npm ci --omit=dev --no-audit --no-fund
 
-      - name: El núcleo
-        run: node server/tests/nucleo.test.js
+      - name: Esperar a la base
+        run: |
+          for i in $(seq 1 30); do
+            pg_isready -h 127.0.0.1 -U sahel -d sahel_prueba_ci && exit 0
+            sleep 1
+          done
+          echo 'la base no respondió' && exit 1
 
-      - name: La autenticación y los permisos
-        run: node server/tests/auth.test.js
+      - name: La suite entera
+        run: bash infra/ejecutar-suite.sh
 
-      - name: El arranque de una base desde cero
-        run: node server/tests/instalador-base-nueva.test.js
+      - name: Los logs de lo que falló
+        if: failure()
+        run: |
+          cat /tmp/sahel-suite-*/  2>/dev/null || true
+          ls -la /tmp/sahel-suite-* 2>/dev/null || true
 
-      - name: El catálogo y el inventario
-        run: node server/tests/categoria-items.test.js
+  pglite:
+    name: La suite sin instalar PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Clonar el repositorio
+        uses: actions/checkout@v4
 
-      - name: La caja y los traspasos
-        run: node server/tests/caja-traspasos.test.js
+      - name: Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
 
-      - name: Los albaranes
-        run: node server/tests/albaran.test.js
+      - name: Instalar dependencias
+        run: npm ci --omit=dev --no-audit --no-fund
+
+      - name: La suite entera, con PGlite
+        run: bash infra/ejecutar-suite.sh

@@ -9,7 +9,7 @@
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET
   ?? 'clave-de-prueba-esto-no-es-real-1234567890123456789012345678901234567890'
-process.env.PGLITE_DIR = process.env.PGLITE_DIR ?? '/workspace/cleansahel-v2/server/.pgdata'
+process.env.PGLITE_DIR = process.env.PGLITE_DIR ?? new URL('../.pgdata', import.meta.url).pathname
 
 const { query, one, closeDb } = await import('../src/db/client.js')
 const { hashPassword } = await import('../src/security/passwords.js')

@@ -5,7 +5,7 @@
 import { Router } from 'express'
 import { requiereSesion } from '../../security/permisos.js'
 import { query, one } from '../../db/client.js'
-import { alCambiar, arrancarSincronizacion } from '../../core/sincronizacion.js'
+import { alCambiar } from '../../core/sincronizacion.js'
 
 const router = Router()
 const auth = requiereSesion({ query, one })
@@ -37,5 +37,26 @@ router.get('/estado', auth, async (req, res) => {
   res.json({ ok: true, cambios: f[0].m, ventana: f[0].n })
 })
 
-arrancarSincronizacion()
+// EL SONDEO NO ARRANCA AQUI
+//
+// Antes esta linea estaba en el modulo, y el modulo se carga al importar
+// app.js. O sea: el sondeo arrancaba al IMPORTAR la aplicacion, antes de que
+// el instalador hubiera migrado la base.
+//
+// Dos cosas salian mal de ahi:
+//
+//   1. En un despliegue, el sondeo preguntaba «que cambios hay» a una base que
+//      todavia no tenia la tabla de cambios. Ruido en el arranque.
+//
+//   2. Peor: abria la conexion mientras el instalador estaba migrando. Con
+//      PGlite, eso son dos servidores PostgreSQL sobre la misma carpeta, y se
+//      pisan el catalogo. Una creaba la tabla y la otra no la veia: la
+//      siguiente consulta decia «relation schema_migrations does not exist».
+//      Era la causa de que las pruebas se fallasen al azar, una vez si y otra
+//      no.
+//
+// Ahora el sondeo arranca en createApp(), que es cuando la aplicacion ya
+// esta montada y el esquema esta en pie: en produccion, index.js migra antes
+// de llamar a createApp(); en las pruebas, baseDePrueba() monta el esquema
+// antes.
 export default router

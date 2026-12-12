@@ -164,6 +164,53 @@ Está comprobado en `server/src/db/client.js`: no había ningún `pool.on('error
 
 ---
 
+### 1.5 · La causa quinta: dos bases de datos abiertas a la vez
+
+Esta no era lo que impedía poner el sistema en pie: eso era el apartado 1.1.
+Pero apareció al probar, y es un defecto de verdad.
+
+**Lo que pasaba.** La aplicación abre la base una sola vez, y para eso tiene
+una variable en memoria. El problema es que **abrirla no es instantáneo**: con
+PostgreSQL de verdad hay que resolver la conexión, y con PGlite —PostgreSQL
+compilado a WebAssembly, el que se usa en desarrollo y en las pruebas— hay que
+arrancar un servidor entero.
+
+Mientras esa apertura está en curso, la variable sigue vacía. Si dos cosas
+piden la base en ese instante, **las dos crean la suya**:
+
+- el instalador, que está montando el esquema;
+- el sondeo de sincronización, que consulta la tabla de cambios cada 1,5
+  segundos para avisar a los móviles.
+
+Con PostgreSQL de verdad, dos conexiones no rompen nada (son dos «pools» y ya
+está). Con PGlite, **son dos servidores PostgreSQL sobre la misma carpeta**, y
+se pisan el catálogo el uno al otro: uno crea la tabla y el otro no la ve. La
+siguiente consulta contesta `relation "schema_migrations" does not exist`, sin
+explicación posible.
+
+**Por qué salía a ratos.** Porque es una carrera: depende de si el sondeo cae
+dentro de la ventana de apertura. De cuatro ejecuciones, dos se rompían.
+
+**Cómo se detectó.** Con el SQL registrado paso a paso, cada consulta con su
+número de orden: se vio que la variable que guarda la conexión estaba **vacía
+tres veces seguidas** dentro del mismo arranque, y que se abrían tres
+instancias distintas de la base de datos sobre la misma carpeta.
+
+**Cómo se ha corregido.**
+
+1. La conexión se abre **una sola vez aunque la pidan varios a la vez**: se
+   guarda la promesa de apertura, no el resultado. El segundo que llega espera
+   al primero en vez de abrir su propia.
+2. El sondeo de sincronización **no arranca al importar el módulo**, sino
+   cuando la aplicación ya está montada. Antes arrancaba al importar
+   `app.js`, o sea **antes de que el instalador hubiera migrado la base**: en
+   cada despliegue preguntaba a una base que todavía no tenía la tabla de
+   cambios, y además se cruzaba con el instalador.
+
+Es el mismo tipo de problema que el propio código ya avisaba en un comentario
+de `index.js` («cargarlo en el grafo de imports lo deja a medio inicializar»).
+El defecto estaba esquivado en un sitio y no en el otro.
+
 ## 2 · ESTADO DE LA ANTIGUA BASE DE DATOS
 
 | Dato | Valor |
@@ -307,6 +354,13 @@ orden, de mejor a peor:
 | `db/migrations/079_contabilidad_registra_compras.sql` | Migración **nueva** (no edita ninguna anterior) que da ese permiso a Contabilidad | Las migraciones aplicadas son inmutables: se corrige con una migración nueva. Así también se arreglan bases ya montadas |
 | `server/tests/auth.test.js` | Una comprobación que afirmaba lo contrario de lo que hace el código | La prueba decía que el usuario nuevo nace con `must_change_password`; el código lo pone en `false` **a propósito** y con el porqué escrito al lado. La prueba era lo que estaba viejo |
 
+| `server/src/db/client.js` | La conexión se abre **una sola vez aunque la pidan varios a la vez**: se guarda la promesa de apertura, no el resultado | Defecto de concurrencia (apartado 1.5). Con PGlite, dos conexiones simultáneas sobre la misma carpeta se pisan el catálogo |
+| `server/src/modules/sync/rutas.js` | El sondeo de sincronización **no arranca al importar el módulo** | Arrancaba antes de que el instalador hubiera migrado la base, y se cruzaba con él |
+| `server/src/app.js` | El sondeo arranca en `createApp()`, cuando la aplicación ya está montada | Ídem |
+| `server/tests/carpeta-prueba.js` *(nuevo)* | La carpeta de la base de pruebas se decide en **un solo sitio**: disco local y número de proceso | Antes cada fichero de prueba decidía por su cuenta, y nueve apuntaban a `/workspace/cleansahel-v2`, la máquina del desarrollador anterior |
+| `server/tests/banco.js` | Usa esa carpeta; y puede correr contra **PostgreSQL de verdad** si hay `DATABASE_URL_PRUEBAS`, con un cartel que **se niega a vaciar** una base cuyo nombre no diga «prueba» o «test» | La suite vacía la base que usa. Un cartel que tapa un `DROP` es un cartel que ha salvado una base |
+| `server/tests/*.mjs`, `server/arrancar.mjs`, `server/seed-demo.mjs` y compañía | Rutas **relativas al repositorio** | En un clon limpio, nueve pruebas y cuatro herramientas no arrancaban |
+| `server/tests/clientes-pantalla.test.mjs`, `comerciales-edicion.test.mjs` | Si falta Puppeteer, la prueba **se salta y lo dice** | Antes reventaban con «Cannot find module», que no explica nada |
 ### 4.2 · Infraestructura nueva
 
 | Archivo | Qué es |
@@ -318,7 +372,9 @@ orden, de mejor a peor:
 | `infra/almacen.py` | Sube, lista, borra y descarga copias en un almacén S3-compatible (R2, B2 o S3), firmado con AWS v4 y sin dependencias |
 | `infra/vigilancia.sh` | El vigilante: comprueba la salud y avisa por webhook |
 | `.github/workflows/vigilancia.yml` | Vigilancia cada 10 minutos, gratis, que abre un aviso en GitHub |
-| `.github/workflows/pruebas.yml` | Las pruebas en cada `push` a `main` |
+| `.github/workflows/pruebas.yml` | Dos trabajos en cada `push` a `main`: la suite contra **PostgreSQL de verdad** (con contenedor de servicio) y la suite con PGlite |
+| `infra/ejecutar-suite.sh` | La suite entera, en orden, con el recuento final y el log de cada prueba |
+| `server/src/db/cli-instalar.js` | El comando de las migraciones antes del despliegue |
 | `server/src/db/cli-instalar.js` | El comando de las migraciones antes del despliegue |
 | `server/herramientas/crear-admin.mjs` | El `npm run crear-admin` que el propio programa recomendaba y **no existía** |
 | `package.json` | Los comandos que faltaban: `instalar`, `crear-admin`, `test:instalador` |
@@ -578,6 +634,38 @@ pruebas ni siquiera llegaban a ejecutarse.
 | Una prueba decía lo contrario de lo que hace el código | Ídem | Prueba alineada con el comportamiento documentado |
 
 ---
+
+### 9.6 · Las pruebas «intermitentes»: lo que había debajo
+
+Durante la recuperación, la suite se caía de forma **aleatoria**: unas pruebas
+pasaban y otras no, sin patrón, y la misma prueba podía pasar un momento y
+fallar al siguiente. Con este mensaje:
+
+```
+error: relation "schema_migrations" does not exist
+```
+
+Un error así, en una prueba que monta su propia base desde cero, no puede ser
+«la suite es inestable». Es un defecto. Y el mensaje mentía: no faltaba
+ninguna tabla, y la base de pruebas no estaba corrupta.
+
+| Lo que parecía | Lo que era |
+|---|---|
+| Las pruebas eran intermitentes | Dos bases de datos abiertas a la vez |
+| El disco de `/tmp` estaba estropeado | Ni una cosa |
+| PGlite no aguantaba el NFS | PGlite estaba bien; lo que estaba mal era la apertura duplicada |
+| Faltaba una migración | No faltaba ninguna: la tabla la había creado la otra conexión |
+
+**Cómo se llegó al fondo.** Con el SQL registrado paso a paso —cada consulta
+con su orden— se vio que la variable que guarda la conexión estaba **vacía tres
+veces seguidas** dentro del mismo arranque, y que se abrían tres instancias
+distintas de PGlite sobre la misma carpeta. El culpable y el arreglo están en
+el apartado 1.5.
+
+**La consecuencia de fondo.** Con el arreglo, la suite ya no depende del orden
+en que corran las pruebas ni de que no se pisen. Y como PGlite no es el motor
+que se despliega, la integración continua ahora **corre la suite contra
+PostgreSQL de verdad**, que es lo que se lleva a producción.
 
 ## 10 · LO QUE SIGUE NECESITANDO TU AUTORIZACIÓN
 

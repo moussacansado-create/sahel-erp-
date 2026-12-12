@@ -48,8 +48,56 @@
 // nadie.
 //
 
-const CARPETA_PRUEBAS = process.env.PGLITE_TEST_DIR || path.join(os.tmpdir(), `sahel-prueba-${process.pid}`)
+import { CARPETA_PRUEBAS } from './carpeta-prueba.js'
 process.env.PGLITE_DIR = CARPETA_PRUEBAS
+
+//
+// DONDE CORRE LA PRUEBA
+//
+// Hay dos motores, y los dos valen:
+//
+//   - PGlite (el de siempre): PostgreSQL compilado a WebAssembly, en una
+//     carpeta propia de esta prueba. No hace falta instalar nada.
+//
+//   - PostgreSQL de verdad: si hay una variable DATABASE_URL_PRUEBAS, se usa
+//     esa base. Es lo que hace la integracion continua, y es lo que corre en
+//     produccion: probar contra un motor distinto del que se despliega es
+//     probar otra cosa.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// LA BASE DE PRUEBAS SE VACIA. SIEMPRE.
+//
+// `baseDePrueba()` hace DROP SCHEMA public CASCADE: la prueba necesita un
+// esquema limpio y lo consigue tirando el que hay. Por eso el nombre de la
+// base tiene que decirlo a las claras, y por eso aqui se comprueba antes de
+// tocar nada.
+//
+// Una base de produccion que se vacia por un error de configuracion es un
+// desastre que no se deshace. Por eso, si el nombre de la base no dice
+// «prueba» o «test», la suite se niega a arrancar y lo dice. Un cartel que
+// tapa un `DROP` es un cartel que ha salvado una base.
+//
+const BD_PRUEBAS = process.env.DATABASE_URL_PRUEBAS || ''
+if (BD_PRUEBAS) {
+  let nombre = ''
+  try {
+    nombre = new URL(BD_PRUEBAS).pathname.replace(/^\//, '').split('?')[0]
+  } catch {
+    throw new Error('DATABASE_URL_PRUEBAS no es una URL valida: ' + BD_PRUEBAS)
+  }
+  if (!/(prueba|test)/i.test(nombre)) {
+    throw new Error(
+      'DATABASE_URL_PRUEBAS apunta a la base «' + nombre + '», y esta prueba VACIA la base. ' +
+      'Solo se admiten bases cuyo nombre contenga «prueba» o «test».',
+    )
+  }
+  process.env.DATABASE_URL = BD_PRUEBAS
+  process.env.DATABASE_SSL = process.env.DATABASE_SSL ?? 'false'
+  console.log('  Base de pruebas: PostgreSQL de verdad, base «' + nombre + '» (se vacia).')
+} else {
+  process.env.DATABASE_URL = ''
+}
 process.on('exit', () => {
   try { rmSync(CARPETA_PRUEBAS, { recursive: true, force: true }) } catch { /* da igual */ }
 })
@@ -71,8 +119,6 @@ if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
 }
 
 import { rmSync } from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 
 const { PGlite } = await import('@electric-sql/pglite')
 import { query, one, transaction, closeDb, getDb, exec } from '../src/db/client.js'

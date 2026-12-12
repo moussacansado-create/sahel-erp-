@@ -14,7 +14,8 @@
  *     anterior. Que es justo la confusion que pidió evitar.
  */
 
-process.env.PGLITE_DIR = '/workspace/cleansahel-v2/server/.pgdata-test'
+import { CARPETA_PRUEBAS } from './carpeta-prueba.js'
+process.env.PGLITE_DIR = CARPETA_PRUEBAS
 
 const { query, one, closeDb } = await import('../src/db/client.js')
 

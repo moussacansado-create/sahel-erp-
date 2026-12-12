@@ -33,7 +33,7 @@
 # que repara cosas es un vigilante que se come los datos un martes a las tres
 # de la mañana.
 
-DIR=/workspace/cleansahel-v2
+DIR="${SAHEL_BASE:-/workspace/cleansahel-v2}"
 SERVIDOR=$DIR/server
 PUERTO=10000
 URL_FICHERO=$DIR/url-publica.txt

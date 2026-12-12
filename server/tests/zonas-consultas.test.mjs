@@ -24,7 +24,8 @@
 
 process.env.JWT_SECRET = process.env.JWT_SECRET
   ?? 'clave-de-prueba-esto-no-es-real-1234567890123456789012345678901234567890'
-process.env.PGLITE_DIR = '/workspace/cleansahel-v2/server/.pgdata-test'
+import { CARPETA_PRUEBAS } from './carpeta-prueba.js'
+process.env.PGLITE_DIR = CARPETA_PRUEBAS
 
 const { query, one, closeDb } = await import('../src/db/client.js')
 

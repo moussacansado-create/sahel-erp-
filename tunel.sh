@@ -24,7 +24,9 @@
 
 set -uo pipefail
 
-BASE=/workspace/cleansahel-v2
+# La carpeta de la instalacion. Antes estaba fija a la maquina del
+# desarrollador; ahora se puede cambiar sin tocar el guion.
+BASE="${SAHEL_BASE:-/workspace/cleansahel-v2}"
 URL_FILE="$BASE/url-publica.txt"
 LOG=registros/tunel.log
 mkdir -p "$BASE/registros"

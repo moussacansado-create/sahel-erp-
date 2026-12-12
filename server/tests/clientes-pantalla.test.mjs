@@ -28,7 +28,26 @@ const { base: BASE, cerrar: cerrarDemo } = await entornoConDemo()
 noEsLaDemo('clientes-pantalla.test.mjs', BASE)
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
-const puppeteer = require('./tools/node_modules/puppeteer')
+// PUPPETEER ES OPCIONAL
+//
+// Esta prueba abre un navegador de verdad. Puppeteer no viene con el
+// proyecto -pesa mucho y no hace falta para el ERP-, asi que se instala
+// aparte:
+//
+//   cd server/tests/tools && npm i puppeteer
+//
+// Si no esta, la prueba se SALTA y lo dice, en vez de reventar con un
+// 'Cannot find module' que no explica nada.
+let puppeteer
+try {
+  puppeteer = require('./tools/node_modules/puppeteer')
+} catch {
+  console.log('')
+  console.log('  (o) SALTADA: falta puppeteer. Se instala con:')
+  console.log('      cd server/tests/tools && npm i puppeteer')
+  process.exit(0)
+}
+
 
 const MARCA = 'MOUSSA-' + Date.now().toString(36).toUpperCase()
 

@@ -13,7 +13,9 @@
 #  que no se copia vale más que tener un directorio lleno de carpetas.
 
 set -uo pipefail
-BASE=/workspace/cleansahel-v2
+# La carpeta de la instalacion. Antes estaba fija a la maquina del
+# desarrollador; ahora se puede cambiar sin tocar el guion.
+BASE="${SAHEL_BASE:-/workspace/cleansahel-v2}"
 INTERVALO=${SAHEL_RESPALDO_CADA:-21600}   # 6 horas, en segundos
 HIST="$BASE/respaldos/historial.log"
 NODE=$(command -v node)

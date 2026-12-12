@@ -14,7 +14,7 @@
  * pantallas. No parecidos. Los mismos.
  */
 
-process.env.PGLITE_DIR ??= '/workspace/cleansahel-v2/server/.pgdata'
+process.env.PGLITE_DIR ??= new URL('./.pgdata', import.meta.url).pathname
 
 const { query, one, transaction, closeDb } = await import('./src/db/client.js')
 const { crearLoteConEntrada } = await import('./src/core/stock.js')

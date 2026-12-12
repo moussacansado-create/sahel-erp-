@@ -39,11 +39,21 @@
 
 import { spawn } from 'node:child_process'
 import { rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const RAIZ = '/workspace/cleansahel-v2'
+// LA RAIZ DEL REPOSITORIO, DE DONDE ESTE FICHERO.
+//
+// Antes estaba escrita a mano ('/workspace/cleansahel-v2'), que es la
+// carpeta del ANTERIOR desarrollador: en un clon limpio esta prueba no
+// arrancaba, y ademas escribia sus datos ahi.
+const RAIZ = fileURLToPath(new URL('../..', import.meta.url))
 const PUERTO = 10911
 const BASE = `http://127.0.0.1:${PUERTO}`
-const BD = `${RAIZ}/server/.pgdata-test-api`
+// La base de esta prueba, en la carpeta temporal y con el numero de
+// proceso: la suyo, y que no la pise nadie.
+const BD = path.join(os.tmpdir(), 'sahel-comerciales-api-' + process.pid)
 
 //
 // El ERP no arranca sin secretos, a propósito: una aplicación con secretos de

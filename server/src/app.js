@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { cabeceras, cors, limiteGeneral, asincrono } from './http/middlewares.js'
 import { manejadorDeErrores, noEncontrado } from './http/errores.js'
 import { query } from './db/client.js'
+import { arrancarSincronizacion } from './core/sincronizacion.js'
 import authRoutes from './modules/auth/rutas.js'
 import usuariosRoutes from './modules/usuarios/rutas.js'
 import configRoutes from './modules/config/rutas.js'
@@ -168,6 +169,19 @@ export function createApp(opciones = {}) {
 
   app.use(noEncontrado)
   app.use(manejadorDeErrores)
+
+  // EL SONDEO DE SINCRONIZACION ARRANCA AQUI
+  //
+  // Y no al importar el modulo de rutas, que es lo que se hacia antes. El
+  // sondeo abre la base y pregunta cada 1,5 segundos que ha cambiado; si
+  // arranca antes de que el esquema este en pie, pregunta a una base que aun
+  // no tiene la tabla de cambios y, ademas, se cruza con el instalador.
+  //
+  // Aqui la aplicacion ya esta montada, asi que el esquema esta en pie: en
+  // produccion, index.js migra antes de llamar a createApp(); en las pruebas,
+  // baseDePrueba() monta el esquema antes. Y arrancarSincronizacion() es
+  // idempotente: si ya esta sonando, no hace nada.
+  arrancarSincronizacion()
 
   return app
 }

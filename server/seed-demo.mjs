@@ -1,7 +1,9 @@
 /** Datos de trabajo para probar la interfaz a mano. SOLO en la base de pruebas. */
 process.env.DATABASE_URL = ''
 process.env.JWT_SECRET = 'clave-de-pruebas-interfaz-suficientemente-larga-1234567890'
-const B = '/workspace/cleansahel-v2/server'
+// La ruta de ESTE servidor, de donde esta el fichero. Antes estaba escrita a
+// mano ('/workspace/cleansahel-v2'), y en un clon limpio no arrancaba.
+const B = new URL('.', import.meta.url).href.replace(/\/$/, '')
 // OJO: no se importa `tests/banco.js`. Ese módulo fuerza PGLITE_DIR a la base
 // de PRUEBAS, y los datos de demostración acabarían allí, borrados por la
 // siguiente suite. Aquí se migra y siembra a mano, sobre la base normal.

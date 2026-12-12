@@ -3,9 +3,9 @@ process.env.DATABASE_URL = ''
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'clave-de-pruebas-interfaz-suficientemente-larga-1234567890'
 process.env.NODE_ENV = 'development'
 process.env.PORT = process.env.PORT || '10000'
-const { createApp } = await import('/workspace/cleansahel-v2/server/src/app.js')
-const { getDb } = await import('/workspace/cleansahel-v2/server/src/db/client.js')
-const { migrar } = await import('/workspace/cleansahel-v2/server/src/db/migrador.js')
+const { createApp } = await import('./src/app.js')
+const { getDb } = await import('./src/db/client.js')
+const { migrar } = await import('./src/db/migrador.js')
 
 //
 // SE APLICAN LAS MIGRACIONES PENDIENTES ANTES DE ESCUCHAR.
