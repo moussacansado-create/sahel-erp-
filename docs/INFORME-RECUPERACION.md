@@ -972,7 +972,7 @@ daba 20 $.
 | ¿Cuál era la causa exacta? | La base de datos estaba en el plan **gratuito**, que caduca a los 30 días y que Render borra a los 44. Al borrarse, el servicio web quedó suspendido. Además, el fichero pedía `postgresVersion`, que no existe: la base se creaba con la versión por defecto de Render en lugar de la pedida |
 | ¿Cuál era el estado de la base antigua? | **Borrada.** Comprobado con DNS, TCP y el protocolo PostgreSQL en las cinco regiones |
 | ¿Se han recuperado todos los datos? | **No.** El esquema sí, y es idéntico (117 tablas, 196 permisos). Los datos concretos, no: hay que volver a cargarlos |
-| ¿Qué archivos se han modificado? | **43 modificados y 22 nuevos, ninguno borrado**, todos en el apartado 4 |
+| ¿Qué archivos se han modificado? | **43 modificados y 23 nuevos, ninguno borrado** (66 ficheros, +6447 líneas), todos en el apartado 4 |
 | ¿Qué cambios se han hecho en Render? | **Ninguno todavía.** No hay clave de API. Lo que se hará está en el apartado 5.3 |
 | ¿Qué plan necesita el proyecto? | Web `0.5c-512mb`, base `0.1c-256mb` con 5 GB de disco, y una tarea programada `0.5c-512mb` |
 | ¿Coste mensual? | **≈ 14,52 $**, con los precios verificados el 12 de diciembre de 2026. La copia externa cuesta dos céntimos: Render factura las tareas por minuto activo |
