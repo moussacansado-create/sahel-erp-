@@ -9,7 +9,7 @@
 import express from 'express'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cabeceras, cors, limiteGeneral } from './http/middlewares.js'
+import { cabeceras, cors, limiteGeneral, asincrono } from './http/middlewares.js'
 import { manejadorDeErrores, noEncontrado } from './http/errores.js'
 import { query } from './db/client.js'
 import authRoutes from './modules/auth/rutas.js'
@@ -26,6 +26,47 @@ import comisionesRoutes from './modules/comisiones/rutas.js'
 import syncRoutes from './modules/sync/rutas.js'
 import { requiereSesion } from './security/permisos.js'
 
+/**
+ * ¿Contesta la base de datos?
+ *
+ * ───────────────────────────────────────────────────────────────────────────
+ *
+ * POR QUÉ HAY UN RELOJ DE TRES SEGUNDOS
+ *
+ * Una comprobación de salud que se queda colgada es peor que ninguna: el
+ * vigilante espera, Render espera, y nadie recibe el aviso. Por eso la
+ * pregunta tiene fecha de caducidad: a los tres segundos, la respuesta es
+ * «no contesta» y se sigue.
+ *
+ * ───────────────────────────────────────────────────────────────────────────
+ *
+ * POR QUÉ NO SE DEJA LA RECHAZ SUELTA
+ *
+ * La consulta a la base se queda pendiente si la base está caída: el pool
+ * intenta abrir conexión y espera su propio tiempo de espera. Si esa promesa
+ * terminara en un rechazo SIN que nadie lo atendiera, Node lo trataría como un
+ * error no capturado y tumbaría el proceso entero —por una comprobación de
+ * salud que solo quería preguntar.
+ *
+ * Por eso la promesa lleva su propio manejador de error: pierde o gana, pero
+ * no se queda un rechazo por el camino.
+ *
+ * @param {number} limiteMs  Cuánto se espera antes de rendirse.
+ * @returns {Promise<boolean>}
+ */
+async function baseContesta(limiteMs = 3000) {
+  let temporizador
+  const tiempo = new Promise((resolver) => {
+    temporizador = setTimeout(() => resolver(false), limiteMs)
+  })
+  try {
+    const consulta = query('SELECT 1').then(() => true, () => false)
+    return await Promise.race([consulta, tiempo])
+  } finally {
+    clearTimeout(temporizador)
+  }
+}
+
 export function createApp(opciones = {}) {
   const app = express()
 
@@ -38,11 +79,46 @@ export function createApp(opciones = {}) {
   app.use(express.json({ limit: '1mb' }))
   app.use(limiteGeneral())
 
-  // Solo revela si la API está viva. No dice cuántos usuarios hay ni qué
-  // contiene la base.
-  app.get('/api/health', (_req, res) => {
+  // ── VIVO ──────────────────────────────────────────────────────────────
+  //
+  // El proceso responde. No mira la base a propósito: para saber si el
+  // PROGRAMA está en pie, sin que un problema de base lo disimule.
+  app.get('/api/health/live', (_req, res) => {
     res.json({ ok: true, service: 'cleansahel-erp', time: new Date().toISOString() })
   })
+
+  // ── PREPARADO ───────────────────────────────────────────────────────────
+  //
+  // Esto es lo que mira Render (`healthCheckPath`) y lo que mira el vigilante.
+  //
+  // Antes contestaba `ok` sin mirar nada. Un servicio con la base caida
+  // seemed perfecto: la página de salud decía que todo iba bien mientras el
+  // ERP no devolvía ni un cliente. Y como la salud era siempre verde, Render
+  // no reiniciaba nada y nadie se enteraba de nada.
+  //
+  // Ahora la salud mira la BASE de verdad. Si la base no contesta, se
+  // contesta 503, Render reinicia el servicio y el vigilante avisa. Que es
+  // justamente lo que se pidió: que la aplicación se recupere sola y que
+  // salte una alerta cuando algo deje de funcionar.
+  //
+  // No dice cuántos usuarios hay ni qué contiene la base: solo si contesta.
+  app.get('/api/health', asincrono(async (_req, res) => {
+    const base = await baseContesta()
+    if (!base) {
+      return res.status(503).json({
+        ok: false,
+        service: 'cleansahel-erp',
+        base: 'no-contesta',
+        time: new Date().toISOString(),
+      })
+    }
+    res.json({
+      ok: true,
+      service: 'cleansahel-erp',
+      base: 'ok',
+      time: new Date().toISOString(),
+    })
+  }))
 
   app.use('/api', authRoutes)
   app.use('/api/sync', syncRoutes)
