@@ -88,7 +88,7 @@ es probar otra cosa.
 |---|---|
 | Al empezar (con PGlite) | 27 correctas, 20 fallidas |
 | Antes de este trabajo (contra PostgreSQL real) | 34 correctas, 11 fallidas |
-| **Ahora** | **48 de 48 ficheros, 1193 comprobaciones, todas correctas** |
+| **Ahora** | **49 de 49 ficheros, 1194 comprobaciones, todas correctas** |
 
 ### 3.2 · Lo que se ha arreglado en el ERP (no en las pruebas)
 

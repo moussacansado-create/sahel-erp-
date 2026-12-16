@@ -731,8 +731,8 @@ AVISO: se ha perdido una conexión con la base de datos: terminating connection 
 ### 9.4 · La suite entera
 
 **La suite completa, en orden, contra PostgreSQL de verdad** —que es el motor
-que se despliega— da **48 de 48 ficheros de prueba sin un solo fallo**:
-**1193 comprobaciones, todas correctas**. Ya no queda nada en rojo: las 48
+que se despliega— da **49 de 49 ficheros de prueba sin un solo fallo**:
+**1194 comprobaciones, todas correctas**. Ya no queda nada en rojo: las 48
 comprobaciones que quedaban eran la contradicción entre la migración 006 y la
 comprobación 027, y eso lo resolvió la decisión del apartado 9.7.
 
@@ -740,11 +740,12 @@ comprobación 027, y eso lo resolvió la decisión del apartado 9.7.
 |---|---|
 | Al empezar (con PGlite) | 27 correctas, 20 fallidas |
 | Antes de este trabajo (contra PostgreSQL de verdad) | 34 correctas, 11 fallidas |
-| **Ahora (contra PostgreSQL de verdad)** | **48 de 48 ficheros, 1193 comprobaciones** |
+| **Ahora (contra PostgreSQL de verdad)** | **49 de 49 ficheros, 1194 comprobaciones** |
 
 | Prueba | Resultado |
 |---|---|
 | Núcleo de negocio (`nucleo.test.js`) | **64 / 64** |
+| Configuración de producción (`config-produccion.test.js`) | **6 / 6** *(nuevo: en producción no se arranca con una base simulada)* |
 | Autenticación y permisos (`auth.test.js`) | **87 / 87** *(antes 85/87)* |
 | Catálogo (`categoria-items.test.js`) | **14 / 14** |
 | Producción (`produccion.test.js`) | **88 / 88** *(antes 86/88)* |
@@ -1075,7 +1076,7 @@ daba 20 $.
 | ¿Qué plan necesita el proyecto? | Web `0.5c-512mb`, base `0.1c-256mb` con 5 GB de disco, y una tarea programada `0.5c-512mb` |
 | ¿Coste mensual? | **≈ 14,52 $**, con los precios verificados el 12 de diciembre de 2026. La copia externa cuesta dos céntimos: Render factura las tareas por minuto activo |
 | ¿Estado de las copias? | Tres capas puestas; el simulacro de restauración **probado de verdad** (88 tablas, 759 filas). Falta darle destino externo |
-| ¿Resultado de las pruebas? | **48 de 48** ficheros de prueba sin un solo fallo, contra **PostgreSQL de verdad**: **1193 comprobaciones, todas correctas** (era 27 de 20 fallidas con PGlite al empezar). Además: 64/64 en el núcleo, 87/87 en autenticación, 88/88 en producción, 150/150 en inventario, 19/19 en la concurrencia del FEFO, 31/31 en el rol de almacén, 24/24 en el prefijo de lote, 9/9 en el arranque, 17/17 en end to end, y la caída de la base se recupera sola |
+| ¿Resultado de las pruebas? | **49 de 49** ficheros de prueba sin un solo fallo, contra **PostgreSQL de verdad**: **1194 comprobaciones, todas correctas** (era 27 de 20 fallidas con PGlite al empezar). Además: 64/64 en el núcleo, 87/87 en autenticación, 88/88 en producción, 150/150 en inventario, 19/19 en la concurrencia del FEFO, 31/31 en el rol de almacén, 24/24 en el prefijo de lote, 9/9 en el arranque, 17/17 en end to end, y la caída de la base se recupera sola |
 | ¿Qué necesita tu autorización? | La clave de API de Render, el acceso de escritura a GitHub, la tarjeta y los tres planes de pago, `ADMIN_PASSWORD` en el panel, las credenciales del almacén externo, y las decisiones del apartado 10.3 |
 
 ---
