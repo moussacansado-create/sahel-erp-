@@ -46,6 +46,23 @@ for (const nombre of OBLIGATORIAS) {
   config[nombre] = valor || null
 }
 
+// EN PRODUCCIÓN, LA BASE DE DATOS NO ES OPCIONAL.
+//
+// Sin DATABASE_URL la aplicación arranca con PGlite: una base de datos
+// metida en un fichero dentro del disco del servicio. En una prueba es lo
+// que se quiere. En producción sería una trampa: el ERP parecería funcionar
+// -con usuarios, con existencias, con pedidos-, y todo se perdería en el
+// siguiente reinicio o despliegue, porque nadie lo está guardando en
+// PostgreSQL. El síntoma sería desconcertante: la web contestaría y los
+// datos no existirían.
+//
+// Mejor no arrancar que fingir que funciona.
+if (config.NODE_ENV === 'production' && !config.DATABASE_URL) {
+  problemas.push(
+    'en producción hace falta DATABASE_URL (una base de datos en un fichero no es una base de datos)',
+  )
+}
+
 if (problemas.length) {
   console.error('')
   console.error('╔══════════════════════════════════════════════════════════════╗')
