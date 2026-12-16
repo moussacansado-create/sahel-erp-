@@ -164,7 +164,39 @@ Es la parte **pública** de la clave. Sin la parte privada, que no sale de este
 entorno, esa línea no permite nada: da permiso de escritura sobre **este
 repositorio** y nada más.
 
-### 8.3 · La tarjeta (Render → Billing → Payment Methods)
+### 8.3 · El detalle que apareció al autorizar (23:50 UTC)
+
+La autorización por dispositivo **funcionó**: el CLI oficial recibió la
+credencial y la API responde. Pero al leer el estado real con ella, la cuenta
+donde cayó la autorización **no tiene nada dentro**:
+
+| Consulta | Resultado |
+|---|---|
+| `GET /v1/services` (y con `name=sahel-erp`, y con previews, y con `suspended=suspended`) | **0 servicios** |
+| `GET /v1/postgres` | **0 bases de datos** |
+| `GET /v1/blueprints` | **0 blueprints** |
+| `GET /v1/projects` / `GET /v1/env-groups` | **0** |
+| `GET /v1/owners` | 1 workspace: «Moussa's workspace» (`tea-darr4sbbc2fs7387c8r0`), `moussacansado@gmail.com` |
+| `GET /v1/postgres/dpg-db503sbrljhs73bugiv0-a` (la base antigua) | **404** |
+
+O sea: la credencial es de una **cuenta o workspace distinto del que aloja el
+servicio** `sahel-erp.onrender.com`, que sigue existiendo y suspendido. La
+razón es que las claves de Render se pueden **limitar a un workspace**, y la
+que crea la autorización por dispositivo nace con el workspace que estuviera
+seleccionado.
+
+**Las dos formas de arreglarlo, y cuál es la buena se ve en el panel:**
+
+- Si en `dashboard.render.com` el servicio aparece con esta cuenta pero en
+  **otro workspace**: hace falta una clave de API de ese workspace (o de toda
+  la cuenta) — Render → Settings → API Keys — y se guarda en el gestor de
+  secretos con el nombre `RENDER_API_KEY`. El guion ya la usa tal cual.
+- Si el servicio **no aparece** con esta cuenta: pertenece a otra cuenta. En
+  ese caso hay que autorizar el CLI desde esa cuenta; en cuanto me digas que
+  es ese caso, cierro la sesión actual, genero un código nuevo y lo autorizas
+  desde la cuenta correcta. **No hace falta copiar ninguna clave.**
+
+### 8.4 · La tarjeta (Render → Billing → Payment Methods)
 
 Necesaria para el plan de pago de la base y su disco de 5 GB. Es el único
 gasto de la noche.
