@@ -40,13 +40,13 @@ Lo que falta es lo que solo el titular puede hacer: dos clics y una tarjeta.
 |---|---|
 | Repositorio | `moussacansado-create/sahel-erp-` (público, rama `main`) |
 | Lo que hay publicado | `c383f5c` — **sin cambios desde el 12 de diciembre**. Nadie ha subido nada por encima: no hay trabajo ajeno que pisar |
-| Lo que hay en local y **sin publicar** | `7a0c0c8`, **36 commits** por delante |
-| Volumen de esos 36 commits | 81 ficheros, **+8.790 líneas**, −308 |
+| Lo que hay en local y **sin publicar** | `7a0c0c8`, **37 commits** por delante |
+| Volumen de esos 36 commits | 82 ficheros, **+9.021 líneas**, −308 |
 | Ficheros borrados o renombrados | **ninguno** |
 | Etiqueta de reversión | `antes-de-la-recuperacion-2026-12-12` → `c383f5c`, **intacta** |
 | Revisión de secretos en el diff | **sin claves reales**: solo un marcador de documentación (`rnd_<ejemplo>`) y contraseñas de fixtures de prueba |
 
-Los 36 commits incluyen lo que arregla el sistema de verdad: el instalador que
+Los 37 commits incluyen lo que arregla el sistema de verdad: el instalador que
 se caía y tumbaba el despliegue, el FEFO bajo concurrencia, el rol de almacén,
 el prefijo de lote, la salud que mira la base, la copia diaria fuera de Render,
 el simulacro de restauración, la documentación y los guiones de publicación.
@@ -194,7 +194,7 @@ log en vez de fingir que se ha enviado fuera.
 bash infra/publicar-todo.sh
 ```
 
-Un solo comando, que hace en orden: subir los 36 commits por SSH (**si el push
+Un solo comando, que hace en orden: subir los 37 commits por SSH (**si el push
 falla, para**: desplegar el código viejo contra el esquema nuevo dejaría el
 ERP roto), leer el estado real de Render, adoptar el servicio existente,
 crear la base de pago, poner las variables de entorno, reanudar, desplegar,
