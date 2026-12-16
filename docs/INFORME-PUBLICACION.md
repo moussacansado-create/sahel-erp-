@@ -41,7 +41,7 @@ Lo que falta es lo que solo el titular puede hacer: dos clics y una tarjeta.
 | Repositorio | `moussacansado-create/sahel-erp-` (público, rama `main`) |
 | Lo que hay publicado | `c383f5c` — **sin cambios desde el 12 de diciembre**. Nadie ha subido nada por encima: no hay trabajo ajeno que pisar |
 | Lo que hay en local y **sin publicar** | `7a0c0c8`, **37 commits** por delante |
-| Volumen de esos 36 commits | 82 ficheros, **+9.021 líneas**, −308 |
+| Volumen de esos 37 commits | 82 ficheros, **+9.021 líneas**, −308 |
 | Ficheros borrados o renombrados | **ninguno** |
 | Etiqueta de reversión | `antes-de-la-recuperacion-2026-12-12` → `c383f5c`, **intacta** |
 | Revisión de secretos en el diff | **sin claves reales**: solo un marcador de documentación (`rnd_<ejemplo>`) y contraseñas de fixtures de prueba |
