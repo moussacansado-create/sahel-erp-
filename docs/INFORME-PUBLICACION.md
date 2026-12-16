@@ -30,7 +30,7 @@ Lo que se ha hecho esta noche, sin intervención:
   sin una sola operación de borrado.
 - Se ha generado la contraseña del administrador y se ha guardado cifrada.
 
-Lo que falta es lo que solo el titular puede hacer: dos clics y una tarjeta.
+Lo que falta es lo que solo el titular puede hacer: **tres clics y una tarjeta**.
 
 ---
 
@@ -195,6 +195,19 @@ seleccionado.
   ese caso hay que autorizar el CLI desde esa cuenta; en cuanto me digas que
   es ese caso, cierro la sesión actual, genero un código nuevo y lo autorizas
   desde la cuenta correcta. **No hace falta copiar ninguna clave.**
+
+### 8.3.b · Lo que ya funciona de este lado
+
+| Comprobado | Resultado |
+|---|---|
+| Autorización por dispositivo del Render CLI | **Funciona**: el CLI recibió la credencial y la API responde 200 |
+| Clave de API obtenida | `rnd_…`, guardada **cifrada** en el gestor de secretos como `RENDER_API_KEY`. No se ha escrito en ningún registro ni en el chat |
+| Identidad con la que se autorizó | `moussacansado@gmail.com` · usuario `usr-darr4sbbc2fs7387c92g` · workspace `tea-darr4sbbc2fs7387c8r0` |
+| Contenido de ese workspace | **0 servicios, 0 bases, 0 blueprints, 0 proyectos** |
+| Estado del servicio real | Sigue existiendo y suspendido: **HTTP 503**, `x-render-routing: suspend` |
+
+La clave es válida y está limitada a un workspace, y ese workspace no es el
+que aloja el servicio. Con ella **no se puede publicar nada todavía**.
 
 ### 8.4 · La tarjeta (Render → Billing → Payment Methods)
 
