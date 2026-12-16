@@ -180,14 +180,18 @@ Esto no bloquea nada y no se ha hecho porque necesita un ERP ya funcionando:
 
 ### 5.1 · Las autorizaciones técnicas
 
-| # | Qué | Dónde se usa | Por qué no puede ir por otro sitio |
-|---|---|---|---|
-| 1 | **Clave de API de Render** (`rnd_...`) | Panel → Settings → API Keys → Create API Key. Da acceso a leer el estado real del servicio y de la base, y a aplicar el blueprint y reiniciar. Es revocable cuando quieras. **Guárdala en el gestor de secretos** con `secret create --name=RENDER_API_KEY --value=...`, nunca en el chat |
-| 2 | **Acceso de escritura a GitHub** | GitHub → Settings → Developer settings → Personal access tokens → *Fine-grained*, con permiso **Contents: Read and write** sobre `moussacansado-create/sahel-erp-`. O las llaves SSH en `~/.ssh`. Guárdalo en el gestor de secretos con `secret create --name=GITHUB_TOKEN --value=...` |
-| 3 | **Tarjeta y aprobación del gasto** (≈ 14,52 $/mes) | Render | Es el gasto que has pedido que no se generase sin tu aprobación |
-| 4 | **`ADMIN_PASSWORD`** | Panel de Render → Environment | Contraseña del primer administrador. **No la mandes por el chat**: ponla tú en el panel |
-| 5 | **Credenciales del almacén externo** (`COPIA_S3_*`) | Panel de Render → Environment (tarea programada) | Credenciales con permiso de escritura y borrado **solo** en ese cubo |
-| 6 | **`ALERTA_WEBHOOK`** | Panel de Render → Environment | Un webhook de Telegram, Discord o Slack |
+Ya no hace falta copiar claves: hay una vía oficial que no obliga a escribir
+ningún secreto en ningún sitio. Está en **`docs/AUTORIZACION-Y-PUBLICACION.md`**.
+El resumen:
+
+| # | Qué | Cómo se concede |
+|---|---|---|
+| 1 | **Acceso a la cuenta de Render** | Autorización por dispositivo del **CLI oficial**: se abre una página, se pulsa «Authorize» y el CLI recibe la credencial. La API de Render, en cambio, solo acepta claves de API, que sí irían al gestor de secretos (`secret create --name=RENDER_API_KEY --value=...`) |
+| 2 | **Escritura en GitHub** | **Clave de despliegue SSH**: se pega en el repositorio la parte **pública**, que sin su mitad privada no permite nada. La alternativa es un token *fine-grained* en el gestor de secretos (`secret create --name=GITHUB_TOKEN --value=...`) |
+| 3 | **Tarjeta y aprobación del gasto** (≈ 14,52 $/mes) | Render → Billing → Payment Methods |
+| 4 | **`ADMIN_PASSWORD`** | **Ya resuelta**: la genera el sistema y queda en el gestor de secretos. Es la contraseña de un solo uso: al entrar, la aplicación obliga a cambiarla |
+| 5 | **Credenciales del almacén externo** (`COPIA_S3_*`) | Panel de Render → Environment (tarea programada) |
+| 6 | **`ALERTA_WEBHOOK`** | Panel de Render → Environment |
 
 ### 5.2 · La decisión de negocio que queda
 
