@@ -259,6 +259,7 @@ datos.
 | `infra/publicar-cli.sh` | Publicación con el Render CLI oficial, con adopción de recursos existentes |
 | `infra/publicar-todo.sh` | **El guion de un solo comando**: push, estado, blueprint, base, variables, reanudación, despliegue, salud y verificación |
 | `docs/AUTORIZACION-Y-PUBLICACION.md` | **Nuevo**: la vía sin copiar claves, paso a paso |
+| `infra/publicar.sh`, `infra/verificar-produccion.sh` | **Fuga corregida**: el guion de publicación imprimía el valor de la clave de Render en su salida, y la contraseña viajaba en la línea de órdenes. Ahora los valores **no se imprimen nunca**, la contraseña va por la entrada estándar, y **la clave expuesta se ha revocado** (la API ya responde 401) y se ha borrado del gestor de secretos |
 | `docs/INFORME-RECUPERACION.md`, `docs/ANTES-DE-PUBLICAR.md` | Cifras al día (49/49, 1194) y el estado real de las autorizaciones |
 
 ---

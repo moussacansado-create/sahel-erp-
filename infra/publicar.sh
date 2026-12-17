@@ -104,7 +104,9 @@ if [ "${FALTA}" -ne 0 ]; then
   echo "  Y se guardan en el gestor de secretos, NO en el chat:"
   echo "     secret create --name=RENDER_API_KEY --value=..."
   echo "     secret create --name=GITHUB_TOKEN  --value=..."
-  echo "  (después yo los leo como ${RENDER_API_KEY:-RENDER_API_KEY} y ${GITHUB_TOKEN:-GITHUB_TOKEN})"
+  # NUNCA se imprimen los valores: aquí solo se dice de dónde se leen.
+  # Un valor de credencial escrito en un registro es un valor quemado.
+  echo "  (después yo los leo del entorno; sus valores no se imprimen nunca)"
   exit 1
 fi
 ok "Las credenciales están"

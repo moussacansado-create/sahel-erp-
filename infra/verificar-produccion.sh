@@ -89,9 +89,11 @@ if [ -z "${ADMIN_PASSWORD}" ]; then
   aviso "Sin ADMIN_PASSWORD no se puede comprobar el inicio de sesión"
   aviso "(no hace falta que la mandes por el chat: es para este guion)"
 else
+  # La contraseña va por la entrada estándar, no por la línea de órdenes:
+  # escrita en la línea de órdenes, cualquier proceso del servidor la ve.
   LOGIN=$(curl -sS -m 25 -X POST "${URL}/api/auth/login" \
     -H 'Content-Type: application/json' \
-    -d "{\"username\":\"${ADMIN_USER}\",\"password\":\"${ADMIN_PASSWORD}\"}" 2>/dev/null)
+    --data-binary @- 2>/dev/null <<< "{\"username\":\"${ADMIN_USER}\",\"password\":\"${ADMIN_PASSWORD}\"}")
   TOKEN=$(echo "${LOGIN}" | python3 -c 'import json,sys; d=sys.stdin.read(); print(json.loads(d).get("access","") if d.strip().startswith("{") else "")' 2>/dev/null)
   if [ -n "${TOKEN}" ]; then
     ok "El administrador entra y recibe un token"
@@ -185,7 +187,7 @@ else
       if [ -n "${CID}" ]; then
         LOGIN2=$(curl -sS -m 25 -X POST "${URL}/api/auth/login" \
           -H 'Content-Type: application/json' \
-          -d "{\"username\":\"${ADMIN_USER}\",\"password\":\"${ADMIN_PASSWORD}\"}" 2>/dev/null)
+          --data-binary @- 2>/dev/null <<< "{\"username\":\"${ADMIN_USER}\",\"password\":\"${ADMIN_PASSWORD}\"}")
         T2=$(echo "${LOGIN2}" | python3 -c 'import json,sys; d=sys.stdin.read(); print(json.loads(d).get("access","") if d.strip().startswith("{") else "")' 2>/dev/null)
         LISTA2=$(curl -sS -m 25 "${URL}/api/customers" -H "Authorization: Bearer ${T2}" 2>/dev/null)
         if echo "${LISTA2}" | grep -q "${NOMBRE}"; then
