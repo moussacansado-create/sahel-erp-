@@ -206,6 +206,24 @@ seleccionado.
 | Contenido de ese workspace | **0 servicios, 0 bases, 0 blueprints, 0 proyectos** |
 | Estado del servicio real | Sigue existiendo y suspendido: **HTTP 503**, `x-render-routing: suspend` |
 
+Se ha repetido la comprobación con una **segunda autorización**, esta vez con la
+configuración del CLI **vacía y sin ninguna clave en el entorno**, para que el
+permiso fuese de toda la cuenta y no de un solo workspace. El resultado ha sido
+**el mismo**: la cuenta `moussacansado@gmail.com` tiene **un** workspace y
+**cero** servicios, bases de datos y blueprints.
+
+Se ha comprobado también con el nombre (`?name=sahel-erp`), con
+`includePreviews=true`, con `suspended=suspended`, con el identificador del
+usuario como `ownerId` y paginando los workspaces: **todo vacío**.
+
+Y en el historial del repositorio el único correo de Render que aparece es
+`moussacansado@gmail.com`.
+
+**Conclusión:** el servicio `sahel-erp.onrender.com` **no está en esta cuenta**.
+Es otra cuenta de Render (o un workspace al que esta clave no llega). Por eso
+no vale la pena pedir una clave más aquí: hay que autorizar **desde la cuenta
+que lo aloja**.
+
 La clave es válida y está limitada a un workspace, y ese workspace no es el
 que aloja el servicio. Con ella **no se puede publicar nada todavía**.
 
