@@ -461,6 +461,70 @@ curl -s -H "Authorization: Bearer $RENDER_API_KEY" \
 | *checksum* de migración | Se editó una migración ya aplicada | Las migraciones son inmutables. Crear una nueva |
 | Una copia no se puede restaurar | El simulacro falla | **Esto es exactamente para lo que está el simulacro.** Hay que arreglarlo antes de que pase nada grave |
 
+### La cuenta del administrador se bloqueó
+
+Síntoma: el login contesta **423 · Cuenta bloqueada. Inténtalo de nuevo en 15
+minuto(s)**. No es un fallo del servidor: el ERP bloquea la cuenta tras
+`MAX_FAILED_ATTEMPTS` (5) intentos fallidos, en las columnas `failed_attempts`
+y `locked_until` de `users`.
+
+Hay dos salidas:
+
+- **Esperar** los 15 minutos. El bloqueo caduca solo, y en el siguiente login
+  correcto el contador vuelve a cero.
+- **Restablecer la contraseña**, que además pone el contador a cero y anula el
+  bloqueo. Es lo que hay que hacer cuando la contraseña no se recuerda.
+
+Para restablecerla hay que escribir en la base, y desde fuera no se puede:
+`ipAllowList: []` deja la base solo dentro de Render y el host externo no
+existe. La vía que funciona es un **job one-off del propio servicio**, que sí
+corre dentro de la red de Render:
+
+```bash
+# 1 · Calcular el hash con el módulo real del ERP (argon2id con los mismos
+#     parámetros que usa la aplicación: así el hash es indistinguible)
+cd /workspace/sahel-erp
+HASH="$(CLAVE_ADMIN='la-nueva-contraseña' node --input-type=module -e \
+  "import {hashPassword} from './server/src/security/passwords.js'; \
+   process.stdout.write(await hashPassword(process.env.CLAVE_ADMIN))")"
+
+# 2 · Script que anula el bloqueo y pone el hash nuevo
+cat > /tmp/reset-admin.mjs <<'JS'
+import pg from 'pg'
+const HASH = 'PEGAR_AQUI_EL_HASH'
+const cliente = new pg.Client({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+})
+await cliente.connect()
+await cliente.query(
+  `UPDATE users
+      SET password_hash = $1, failed_attempts = 0, locked_until = NULL,
+          must_change_password = TRUE, password_changed_at = now()
+    WHERE lower(username) = lower('admin')`, [HASH])
+await cliente.end()
+JS
+
+# 3 · Lanzarlo como job one-off. El base64 evita peleas con las comillas:
+#     el hash lleva `$` y el SQL lleva comillas simples
+B64=$(base64 -w0 /tmp/reset-admin.mjs)
+/workspace/.tools/render jobs create srv-db80bptg1s2s738i2u00 \
+  --start-command "echo $B64 | base64 -d | node --input-type=module" --confirm
+
+# 4 · Comprobar que entra (24 comprobaciones, incluida la persistencia)
+export ADMIN_PASSWORD='la-nueva-contraseña'
+bash infra/verificar-produccion.sh
+```
+
+Para que esto no vuelva a dejar a nadie fuera de su propio sistema, la misma
+contraseña queda como variable **`ADMIN_PASSWORD` del servicio**: en el panel de
+Render (`sahel-erp` → Environment) está siempre a mano, y es lo que se usa en
+las comprobaciones automáticas.
+
+> La web todavía no tiene pantalla de «cambiar contraseña» — la API sí la tiene
+> (`POST /api/auth/cambiar-contrasena`, con la contraseña actual y la nueva).
+> Es el siguiente hueco de la interfaz, si se quiere cerrar.
+
 ---
 
 ## 9 · LO QUE NO HAY QUE HACER
