@@ -166,7 +166,7 @@ elif [ -z "${RENDER_API_KEY}" ]; then
 else
   SID=$(curl -sS -m 25 -H "Authorization: Bearer ${RENDER_API_KEY}" \
     "https://api.render.com/v1/services" 2>/dev/null | \
-    python3 -c "import json,sys; d=json.load(sys.stdin); s=[x for x in d if x.get('name')=='$SERVICIO']; print(s[0]['id'] if s else '')" 2>/dev/null)
+    python3 -c "import json,sys; d=json.load(sys.stdin); s=[x.get('service',x) for x in d if x.get('service',x).get('name')=='$SERVICIO']; print(s[0]['id'] if s else '')" 2>/dev/null)
   if [ -z "${SID}" ]; then
     mal "No se encuentra el servicio ${SERVICIO} en Render"
   else
@@ -206,12 +206,18 @@ fi
 linea
 echo "▸ 7. Los módulos principales responden"
 if [ -n "${TOKEN}" ]; then
-  for M in customers orders products stock cash commercial zones reports history; do
-    C=$(curl -sS -m 15 -o /dev/null -w '%{http_code}' "${URL}/api/${M}" -H "Authorization: Bearer ${TOKEN}" 2>/dev/null)
+  # Las rutas REALES de la aplicación. Las de antes (/api/products, /api/stock…)
+  # no existen: el catálogo es /api/items y el inventario es /api/inventory.
+  for PAR in "customers:customers" "orders:orders" "products:items" "stock:inventory" \
+             "cash:caja/sesiones" "purchases:purchases" "production:productions" \
+             "deliveries:reparto" "commercial:comerciales/incidencias" "zones:mis-zonas" \
+             "commissions:comisiones" "albaranes:albaranes" "history:inventory/movimientos"; do
+    M="${PAR%%:*}"; R="${PAR#*:}"
+    C=$(curl -sS -m 15 -o /dev/null -w '%{http_code}' "${URL}/api/${R}" -H "Authorization: Bearer ${TOKEN}" 2>/dev/null)
     if [ "${C}" = "200" ] || [ "${C}" = "403" ]; then
-      ok "${M} → HTTP ${C}"
+      ok "${M} (/api/${R}) → HTTP ${C}"
     else
-      mal "${M} → HTTP ${C}"
+      mal "${M} (/api/${R}) → HTTP ${C}"
     fi
   done
 else
@@ -229,16 +235,20 @@ else
     python3 -c "
 import json,sys
 d=json.load(sys.stdin)
-for s in d:
-    print(f\"  · {s.get('name')} [{s.get('type')}] plan={s.get('plan')} suspendido={s.get('suspendedState')} motivo={s.get('suspendedReason')}\")
+for x in d:
+    s=x.get('service',x); sd=s.get('serviceDetails',{})
+    print(f\"  · {s.get('name')} [{s.get('type')}] plan={sd.get('plan')} url={sd.get('url')}\")
+    print(f\"      suspendido={s.get('suspended')} motivo={','.join(s.get('suspenders') or [])}\")
 " 2>/dev/null
   curl -sS -m 25 -H "Authorization: Bearer ${RENDER_API_KEY}" \
-    "https://api.render.com/v1/databases" 2>/dev/null | \
+    "https://api.render.com/v1/postgres" 2>/dev/null | \
     python3 -c "
 import json,sys
 d=json.load(sys.stdin)
-for b in d:
-    print(f\"  · {b.get('name')} plan={b.get('plan')} estado={b.get('status')} caduca={b.get('expiredAt')} borrada={b.get('deletedAt')}\")
+items=d if isinstance(d,list) else d.get("data",[])
+for x in items:
+    b=x.get('postgres',x)
+    print(f\"  · {b.get('name')} plan={b.get('plan')} estado={b.get('status')} version={b.get('version')} disco={(b.get('disk') or {}).get('sizeGB')}GB region={b.get('region')}\")
 " 2>/dev/null
 fi
 
